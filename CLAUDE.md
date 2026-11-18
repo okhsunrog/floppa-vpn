@@ -171,7 +171,7 @@ Two TOML files (see `*.example.toml`):
 
 **Bun workspace — 3 packages:**
 - `floppa-face` — admin panel (Vue 3 + Nuxt UI v4 + Vite+). Embedded into server binary via `memory-serve`. Dev: proxies `/api` → `:3000`
-- `floppa-client` — Tauri 2 client (Linux, Windows, Android). Overrides dashboard (adds VpnCard via `#vpn-widget` slot) and login (deep-link auth) routes. `src/config.ts` requires `VITE_API_URL` at startup; `vpnStore.error` is a typed `VpnError` union; `settingsStore.manualProtocol`
+- `floppa-client` — Tauri 2 client (Linux, Windows, Android). Overrides dashboard (adds VpnCard via `#vpn-widget` slot) and login (deep-link auth) routes. `src/config.ts` uses the production API unless `VITE_API_URL` is set at build time; `vpnStore.error` is a typed `VpnError` union; `settingsStore.manualProtocol`
 - `floppa-web-shared` — ALL views, components, router (`createAppRoutes`, `installAuthGuard` — redirects on logout), Pinia auth store, OpenAPI client, Pinia Colada queries, i18n (`createSharedI18n` in `i18n.ts`, en/ru), `api/interceptors.ts` (`installApiInterceptors`: auth header, token refresh, 426), `utils/apiError.ts` (`isApiError`, `describeError`, `ApiErrorCode`), `utils/telegram.ts`, `utils/platform.ts`, format utils, composables `useInvalidateQueries` / `useSearchFilter` / `useLocaleSwitch`
 
 **Composition conventions (logic lives outside components):**

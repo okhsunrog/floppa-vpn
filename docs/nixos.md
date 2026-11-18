@@ -1,8 +1,8 @@
 # NixOS
 
-The flake builds Linux clients natively from source. The CLI is the default
-package; the GUI also needs the deployment's non-secret API URL at build time.
-Credentials and saved sessions are runtime state, never flake inputs.
+The flake builds Linux clients natively from source: `packages.cli` (the
+default) and `packages.gui`. Credentials and saved sessions are runtime state,
+never flake inputs.
 
 ```nix
 # flake.nix inputs
@@ -18,10 +18,8 @@ services.floppa-vpn = {
   users = [ "your-user" ];
   # Optional: retain compiled dependencies across Nix garbage collection.
   keepBuildDependencies = true;
-  guiPackage = floppa-vpn.lib.mkClient {
-    inherit pkgs;
-    apiUrl = "https://your-deployment.example/api";
-  };
+  guiPackage = floppa-vpn.packages.${pkgs.stdenv.hostPlatform.system}.gui;
+  # For another server: floppa-vpn.lib.mkClient { inherit pkgs; apiUrl = "https://…/api"; }
 };
 ```
 

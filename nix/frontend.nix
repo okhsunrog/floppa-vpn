@@ -7,7 +7,8 @@
   autoPatchelfHook,
   src,
   bun2nix,
-  apiUrl,
+  # null keeps the production server from floppa-client/src/config.ts.
+  apiUrl ? null,
 }:
 let
   dependencies = bun2nix.fetchBunDeps {
@@ -42,7 +43,10 @@ stdenv.mkDerivation {
   # Bun's lock includes optional musl binaries as well as glibc binaries.
   # They are never selected on this glibc platform.
   autoPatchelfIgnoreMissingDeps = [ "libc.musl-x86_64.so.1" ];
-  env.SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
+  env = {
+    SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
+  }
+  // lib.optionalAttrs (apiUrl != null) { VITE_API_URL = apiUrl; };
   bunDeps = dependencies;
   bunInstallFlags = [
     "--frozen-lockfile"
@@ -65,7 +69,6 @@ stdenv.mkDerivation {
     vp run sync-version
     vp build
   '';
-  env.VITE_API_URL = apiUrl;
   installPhase = ''cp -a dist "$out"'';
   passthru.bunDependencies = dependencies;
 }

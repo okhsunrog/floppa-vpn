@@ -82,7 +82,6 @@ jobs:
       - name: Build Android APK
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
         run: just build-android
 
       # Runs here rather than in ci.yml because Gradle cannot configure this project until
@@ -147,8 +146,6 @@ jobs:
         run: cargo build --release --locked -p floppa -p floppa-network-helper
 
       - name: Build Linux client
-        env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
         run: cd floppa-client && vp exec tauri build
 
       - name: Rename artifacts with version
@@ -187,8 +184,6 @@ jobs:
         run: vp install --frozen-lockfile
 
       - name: Build Windows client
-        env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
         run: cd floppa-client && vp exec tauri build
 
       - name: Rename artifacts with version
@@ -245,13 +240,11 @@ jobs:
       # the tarball URL resolves. `-d` skips the dependency check makepkg would otherwise
       # run against packages installed above by name.
       - name: Build package
-        env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
         run: |
           useradd -m builder
           chown -R builder:builder .
           cd scripts/arch
-          su builder -c "VITE_API_URL='${VITE_API_URL}' makepkg -d --noconfirm"
+          su builder -c "makepkg -d --noconfirm"
 
       - name: Verify packaged network helper and runtime dependencies
         run: |

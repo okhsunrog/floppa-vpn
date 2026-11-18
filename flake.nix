@@ -46,13 +46,16 @@
       packages.${system} = {
         default = self.packages.${system}.cli;
         cli = self.lib.mkCli { inherit pkgs; };
+        gui = self.lib.mkClient { inherit pkgs; };
         bun2nix = bun2nix.packages.${system}.default;
       };
-      # The endpoint is deployment configuration, not a credential. Keep it out
-      # of this generic source, just as in the existing release/PKGBUILD flow.
       lib.mkCli = { pkgs }: pkgs.callPackage ./nix/cli.nix (mkPackages pkgs "cli");
       lib.mkClient =
-        { pkgs, apiUrl }:
+        # apiUrl overrides the production server for another deployment.
+        {
+          pkgs,
+          apiUrl ? null,
+        }:
         pkgs.callPackage ./nix/client.nix (
           (mkPackages pkgs "gui")
           // {
@@ -62,10 +65,7 @@
           }
         );
       checks.${system} = {
-        gui = self.lib.mkClient {
-          inherit pkgs;
-          apiUrl = "https://build.invalid/api";
-        };
+        inherit (self.packages.${system}) gui;
         service = import ./nix/test.nix { inherit pkgs self; };
       };
       nixosModules.default = import ./nix/module.nix { inherit self; };

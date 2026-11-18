@@ -205,8 +205,6 @@ jobs:
         run: vp run --filter floppa-web-shared --filter floppa-face --filter floppa-client typecheck
 
       - name: Frontend tests
-        env:
-          VITE_API_URL: https://example.test
         run: vp test --run
 
       - name: Build frontends

@@ -16,7 +16,7 @@
   frontendSrc,
   bun2nix,
   version,
-  apiUrl,
+  apiUrl ? null,
 }:
 let
   common = import ./common.nix {

@@ -1,24 +1,19 @@
 /**
- * Build-time configuration, read and validated once.
+ * Build-time configuration, read once.
  *
- * `VITE_API_URL` is baked in at build time: release.yml sets it, and a local build reads it from
- * `floppa-client/.env` (see `.env.example`). Without it the client has no server to talk to, so
- * a build that lacks it fails here, at startup, naming the variable — rather than later, with a
- * request to `undefined/me` and nothing in the log to say why.
+ * The client talks to the production server unless `VITE_API_URL` is set at build time, e.g. in
+ * `floppa-client/.env` (see `.env.example`) to use staging, a local server or another deployment.
  */
-function requireApiUrl(): string {
+const DEFAULT_API_URL = 'https://floppa.okhsunrog.dev/api'
+
+function apiUrl(): string {
   const raw: unknown = import.meta.env.VITE_API_URL
-  if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new Error(
-      'VITE_API_URL is not set. Put it in floppa-client/.env (see .env.example) or export it ' +
-        'before building; the client cannot reach a server without it.',
-    )
-  }
-  return raw.trim().replace(/\/+$/, '')
+  const url = typeof raw === 'string' && raw.trim() !== '' ? raw : DEFAULT_API_URL
+  return url.trim().replace(/\/+$/, '')
 }
 
 /** Base URL of the server API, without a trailing slash (e.g. `https://host.example/api`). */
-export const API_URL = requireApiUrl()
+export const API_URL = apiUrl()
 
 /**
  * Self-hosted update source: the server mirrors the latest release (binaries + metadata) at
