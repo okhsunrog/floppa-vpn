@@ -45,6 +45,10 @@ let
     cargoExtraArgs = "--locked --manifest-path floppa-client/src-tauri/Cargo.toml --bin floppa-client --features tauri/custom-protocol";
     # Cargo's nested workspace and Crane must use the same artifact directory.
     env.CARGO_TARGET_DIR = "target";
+    # Releases keep the fat single-unit LTO from Cargo.toml. For Nix, thin LTO
+    # over 16 units builds the final crate several times faster on all cores.
+    env.CARGO_PROFILE_RELEASE_LTO = "thin";
+    env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
     cargoVendorDir = import ./vendor.nix {
       inherit craneLib;
       cargoLock = lock;
