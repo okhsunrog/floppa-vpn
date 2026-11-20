@@ -1,6 +1,6 @@
 {
   description = "Floppa VPN Linux packages and NixOS integration";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/fe13242281a67641c0102cdb1087f0ebe586c7df";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.crane.url = "github:ipetkov/crane";
   inputs.bun2nix.url = "github:nix-community/bun2nix";
   inputs.bun2nix.inputs.nixpkgs.follows = "nixpkgs";
