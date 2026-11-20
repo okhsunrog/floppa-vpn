@@ -105,7 +105,15 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("dhcpcd.service")
     machine.succeed("resolvectl dns floppa0 | grep 1.1.1.1")
     dhcp_log = machine.succeed("journalctl -b -u dhcpcd.service --no-pager")
-    assert "floppa0" not in dhcp_log and "flpt" not in dhcp_log, dhcp_log
+    # While enumerating links, dhcpcd may still query a deny-listed temporary
+    # link that is being removed and log ENODEV. Anything else means it managed
+    # a tunnel link.
+    managed = [
+        line for line in dhcp_log.splitlines()
+        if ("floppa0" in line or "flpt" in line)
+        and not line.endswith(": No such device")
+    ]
+    assert not managed, "\n".join(managed)
     machine.succeed("resolvectl dns upstream0 198.51.100.53")
     machine.succeed(f"{helper} recover-network")
     machine.succeed("resolvectl dns upstream0 | grep 198.51.100.53")
