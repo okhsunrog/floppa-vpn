@@ -53,7 +53,6 @@ android {
         // Dependency versions are pinned deliberately. A new upstream release must not make
         // an unchanged release fail; review upgrades separately from source correctness.
         disable += "GradleDependency"
-        textReport = true
     }
 }
 
