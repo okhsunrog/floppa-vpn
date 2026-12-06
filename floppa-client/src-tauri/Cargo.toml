@@ -33,8 +33,6 @@ tauri-build = { version = "2", features = ["config-json5"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13.0", features = ["config-json5", "specta", "tray-icon", "image-png"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
 tauri-plugin-os = "2"
 specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 specta-typescript = { version = "0.0.12" }
@@ -43,12 +41,8 @@ tracing = "0.1"
 tokio = { version = "1", features = ["full"] }
 thiserror = "2"
 async-trait = "0.1"
-
-# VPN plugin for mobile platforms
-tauri-plugin-vpn = { path = "../../tauri-plugin-vpn" }
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2.5.3"
-tauri-plugin-android-fs = "29"
 # VLESS+REALITY protocol support
 shoes-lite = { git = "https://github.com/okhsunrog/shoes-lite", rev = "2451f6db13c2d503b87ba8366a6da118da4447e0", version = "0.1.0" }
 floppa-api-client = { version = "0.1.0", path = "../../floppa-api-client" }
@@ -68,6 +62,19 @@ floppa-net = { version = "0.1.0", path = "../../floppa-net" }
 # dependencies now; what is left here is the JNI bridge Kotlin calls and the desktop app shell.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.3"
+tauri-plugin-android-fs = "29"
+
+# The VPN plugin, registered under `cfg(mobile)`; on anything but Android it registers nothing.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-vpn = { path = "../../tauri-plugin-vpn" }
+
+# Registered for every target but Android, which saves through tauri-plugin-android-fs instead.
+# Each plugin's permissions live in the capability file for the platforms that link it
+# (capabilities/desktop.json, capabilities/android.json): tauri-build rejects a permission whose
+# plugin is not a dependency of the target being built.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

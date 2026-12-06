@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "Plugins only the Android build links: the VPN service bridge and saving through the system picker",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["vpn:default", "android-fs:default", "android-fs:allow-write-text-file"]
+}
