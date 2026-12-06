@@ -3853,7 +3853,14 @@ mod tests {
         let cutoff = tokens_valid_after(&pool, user)
             .await
             .expect("legacy cutoff set");
-        assert!(cutoff <= Utc::now());
+        // Against the database's clock, which wrote the cutoff with NOW(): the test process can
+        // run on another host, and a few milliseconds of skew between the two made the local
+        // clock read as earlier than a cutoff that was already in the past.
+        let db_now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(cutoff <= db_now);
         assert!(tokens_valid_after(&pool, other).await.is_none());
 
         let listed = list_sessions(&pool, user, Duration::days(1)).await.unwrap();
