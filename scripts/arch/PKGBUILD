@@ -26,7 +26,6 @@ depends=(
   'libsoup3'
   'pango'
   'webkit2gtk-4.1'
-  'libappindicator-gtk3'
   'libcap'
   'polkit'
   'iproute2'

@@ -26,14 +26,13 @@ pub struct TrayAction {
 
 /// What the tray says, in the language the app is running in.
 ///
-/// Labels, never a menu. On Linux a tray menu's *content* can be changed but the menu itself can
-/// never be replaced once set — `TrayIcon::set_menu` is documented as having no effect there — so
-/// the rows are built once, here, and only their text and enabled state ever travel. That also
-/// settles where the words come from: the locale files, through the UI, rather than a second copy
-/// of the translations kept in Rust and left to drift.
+/// Labels, never a menu: the rows are built once, here, and only their text and enabled state ever
+/// travel, which every tray backend picks up in place. That also settles where the words come
+/// from: the locale files, through the UI, rather than a second copy of the translations kept in
+/// Rust and left to drift.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct TrayView {
-    /// Windows only. Linux tray implementations have no tooltip and ignore it.
+    /// Shown on hover, where the tray host shows tooltips at all.
     pub tooltip: String,
     pub show: String,
     /// Connect, Cancel or Disconnect — which one is the UI's call, because it is the side that
@@ -80,9 +79,9 @@ mod imp {
 
     /// Build the tray and start watching the window's close button.
     ///
-    /// Failing to build one is reported and survived: a desktop without a system tray (a bare
-    /// window manager, a session where the status area is gone) still gets an app whose window
-    /// closes the way it always did — see [`close_requested`].
+    /// Failing to build one is reported and survived: the app's window then closes the way it
+    /// always did. On Linux building one does not prove anyone will draw it — see
+    /// [`tray_host_present`], which [`close_requested`] asks.
     pub fn setup(app: &AppHandle) {
         match build(app) {
             Ok(tray) => {
@@ -118,8 +117,7 @@ mod imp {
 
         let mut builder = TrayIconBuilder::with_id(MAIN)
             .menu(&menu)
-            // Left-click opens the window; the menu is the right-click gesture. Windows only —
-            // on Linux the tray implementation owns the click and always shows the menu.
+            // Left-click opens the window; the menu is the right-click gesture.
             .show_menu_on_left_click(false)
             .tooltip("Floppa VPN")
             .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))
@@ -184,6 +182,13 @@ mod imp {
         // see. A close that produces this line and no visible dialog is a UI that did not answer;
         // one that produces no line at all never reached us.
         info!("the window was asked to close");
+        if !tray_host_present() {
+            // Put away, the window would be gone for good: there is no icon to bring it back.
+            // The same answer as having no tray at all.
+            info!("nothing is drawing the tray icon; closing quits");
+            quit(app);
+            return;
+        }
         let described = app
             .try_state::<Tray>()
             .is_some_and(|tray| tray.described.load(Ordering::Relaxed));
@@ -218,10 +223,45 @@ mod imp {
         tray.quit
             .set_text(&view.quit)
             .map_err(|e| describe("quit item", e))?;
-        // Unsupported on Linux, where it fails rather than lying about it; nothing depends on it.
+        // Best effort: nothing depends on it, and a host that shows no tooltips ignores it.
         let _ = tray.icon.set_tooltip(Some(&view.tooltip));
         tray.described.store(true, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Whether anything would draw the tray icon, asked when it matters rather than at startup,
+    /// because a panel can come up after the app does.
+    ///
+    /// On Linux the tray is a StatusNotifierItem, and building one succeeds whether or not a host
+    /// is there to show it: Tauri spawns it assuming one will appear, so a session without one
+    /// (GNOME without the AppIndicator extension, a bar that only speaks XEmbed) gets an icon
+    /// nobody sees. The watcher knows whether a host has registered; a failure to ask counts as
+    /// no host, since hiding the window is the answer that can lose it.
+    #[cfg(target_os = "linux")]
+    fn tray_host_present() -> bool {
+        const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+        let registered = || -> zbus::Result<bool> {
+            let bus = zbus::blocking::Connection::session()?;
+            let reply = bus.call_method(
+                Some(WATCHER),
+                "/StatusNotifierWatcher",
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(WATCHER, "IsStatusNotifierHostRegistered"),
+            )?;
+            let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
+            Ok(bool::try_from(value)?)
+        };
+        registered().unwrap_or_else(|err| {
+            info!(error = %err, "could not ask whether a status notifier host is running");
+            false
+        })
+    }
+
+    /// Windows always draws the notification area.
+    #[cfg(not(target_os = "linux"))]
+    fn tray_host_present() -> bool {
+        true
     }
 
     /// Bring the window back, wherever it was: hidden, minimised, or behind everything else.

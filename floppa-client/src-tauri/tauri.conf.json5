@@ -108,10 +108,10 @@
 
     linux: {
       deb: {
-        // libayatana-appindicator3-1: the tray icon. Missing it is survivable — the app logs and
-        // runs without one — but then closing the window quits, which is the behaviour the tray
-        // exists to replace.
-        depends: ["libcap2-bin", "libayatana-appindicator3-1", "iproute2", "util-linux", "coreutils", "nftables", "procps"],
+        // No tray library: the tray speaks StatusNotifierItem over D-Bus itself (`linux-ksni`).
+        // It needs a host to draw it, which the desktop provides or does not; without one,
+        // closing the window quits (src/tray.rs).
+        depends: ["libcap2-bin", "iproute2", "util-linux", "coreutils", "nftables", "procps"],
         // A second desktop entry, named after the GTK app id rather than the product.
         //
         // The bundler writes "Floppa VPN.desktop", which is what belongs in an application menu,

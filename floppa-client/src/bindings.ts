@@ -607,14 +607,13 @@ export type TrayToggleRequested = null;
 /**
  *  What the tray says, in the language the app is running in.
  *
- *  Labels, never a menu. On Linux a tray menu's *content* can be changed but the menu itself can
- *  never be replaced once set — `TrayIcon::set_menu` is documented as having no effect there — so
- *  the rows are built once, here, and only their text and enabled state ever travel. That also
- *  settles where the words come from: the locale files, through the UI, rather than a second copy
- *  of the translations kept in Rust and left to drift.
+ *  Labels, never a menu: the rows are built once, here, and only their text and enabled state ever
+ *  travel, which every tray backend picks up in place. That also settles where the words come
+ *  from: the locale files, through the UI, rather than a second copy of the translations kept in
+ *  Rust and left to drift.
  */
 export type TrayView = {
-	/**  Windows only. Linux tray implementations have no tooltip and ignore it. */
+	/**  Shown on hover, where the tray host shows tooltips at all. */
 	tooltip: string,
 	show: string,
 	/**

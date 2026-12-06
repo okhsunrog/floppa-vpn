@@ -130,7 +130,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
 
       - uses: voidzero-dev/setup-vp@v1.22.0
         with:
@@ -226,7 +226,7 @@ jobs:
           pacman -S --noconfirm --needed \
             base-devel rust nodejs openssl appmenu-gtk-module librsvg unzip \
             cairo desktop-file-utils xdg-utils gdk-pixbuf2 glib2 gtk3 hicolor-icon-theme \
-            libsoup3 pango webkit2gtk-4.1 libappindicator-gtk3 libcap \
+            libsoup3 pango webkit2gtk-4.1 libcap \
             polkit iproute2 util-linux coreutils nftables procps-ng
           export BUN_INSTALL=/usr/local
           curl -fsSL https://bun.sh/install | bash

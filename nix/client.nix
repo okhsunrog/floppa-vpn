@@ -6,7 +6,6 @@
   openssl,
   gtk3,
   webkitgtk_4_1,
-  libayatana-appindicator,
   desktop-file-utils,
   wrapGAppsHook3,
   makeBinaryWrapper,
@@ -58,7 +57,6 @@ let
       openssl
       gtk3
       webkitgtk_4_1
-      libayatana-appindicator
     ];
     doCheck = false;
   };
@@ -122,8 +120,6 @@ pkgs.stdenvNoCC.mkDerivation {
     gappsWrapperArgs+=(--prefix PATH : '${common.runtimePath}:${
       lib.makeBinPath [ desktop-file-utils ]
     }')
-    # Tray support dlopens this library rather than linking it directly.
-    gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : '${lib.makeLibraryPath [ libayatana-appindicator ]}')
     runHook postInstall
   '';
   passthru = {

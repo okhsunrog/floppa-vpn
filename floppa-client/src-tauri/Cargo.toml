@@ -32,7 +32,9 @@ tauri-build = { version = "2", features = ["config-json5"] }
 [dependencies]
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2.13.0", features = ["config-json5", "specta", "tray-icon", "image-png"] }
+# `linux-ksni`: the tray speaks StatusNotifierItem over D-Bus itself instead of going through
+# libappindicator, which is what gives Linux left-click events and tooltips (src/tray.rs).
+tauri = { version = "2.13.0", features = ["config-json5", "specta", "tray-icon", "image-png", "linux-ksni"] }
 tauri-plugin-os = "2"
 specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 specta-typescript = { version = "0.0.12" }
@@ -75,6 +77,11 @@ tauri-plugin-vpn = { path = "../../tauri-plugin-vpn" }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+
+# Asking the session bus whether any status notifier host would draw the tray (src/tray.rs).
+# Already linked through tauri-plugin-opener and the tray itself; no new runtime.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

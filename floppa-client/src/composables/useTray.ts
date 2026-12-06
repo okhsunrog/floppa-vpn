@@ -54,8 +54,8 @@ export function useTray(): void {
   })
 
   const view = computed<TrayView>(() => ({
-    // Windows only; Linux tray implementations have no tooltip. Worth carrying anyway: it is the
-    // only place the status shows without opening anything.
+    // Shown on hover wherever the tray host shows tooltips: it is the only place the status shows
+    // without opening anything.
     tooltip: `Floppa VPN — ${t(STATUS_KEYS[vpn.phase])}`,
     show: t('tray.show'),
     toggle: toggle.value,
