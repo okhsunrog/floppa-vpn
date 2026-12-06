@@ -23,6 +23,7 @@ exclude = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100.1"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
@@ -73,6 +74,8 @@ floppa-core = { path = "floppa-core" }
 floppa-tunnel-config = { path = "floppa-tunnel-config" }
 
 [patch.crates-io]
+# One line away from crates.io 2.0.1, which is unmaintained: see third_party/proc-macro-error2/VENDORED.md.
+proc-macro-error2 = { path = "third_party/proc-macro-error2" }
 h3 = { git = "https://github.com/okhsunrog/foldfin", rev = "e09b3d2819463a0845995855bbe61591b79cd7a5" }
 h3-datagram = { git = "https://github.com/okhsunrog/foldfin", rev = "e09b3d2819463a0845995855bbe61591b79cd7a5" }
 h3-quinn = { git = "https://github.com/okhsunrog/foldfin", rev = "e09b3d2819463a0845995855bbe61591b79cd7a5" }

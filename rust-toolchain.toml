@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.96"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 # The Android client is cross-compiled on the pinned channel, so the target lives here rather than
 # in each workflow: rustup installs it with the toolchain, and `dtolnay/rust-toolchain@stable`

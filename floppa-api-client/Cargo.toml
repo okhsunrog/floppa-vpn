@@ -2,6 +2,7 @@
 name = "floppa-api-client"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "The client side of the Floppa VPN server API: generated types, one HTTP client, and peer provisioning"
 

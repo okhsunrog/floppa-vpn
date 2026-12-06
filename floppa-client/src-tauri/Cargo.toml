@@ -12,6 +12,7 @@ version = "0.6.7"
 description = "Floppa VPN Client"
 authors = ["you"]
 edition = "2024"
+rust-version = "1.100.1"
 license = "GPL-3.0-or-later"
 # There is one binary and this names it, so a second one can never quietly become the default
 # again. `examples/export_bindings.rs` is an example rather than a `[[bin]]` for the same reason

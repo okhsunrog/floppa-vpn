@@ -37,11 +37,22 @@ type HandlerResult = Result<(), BotError>;
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
 pub enum Command {
+    #[command(parse_with = start_payload)]
     Start(String),
     Status,
     Buy,
     Vless,
     Lang,
+}
+
+/// The `/start` payload, verbatim — what the derive's default parser would produce too.
+///
+/// Spelled out because that default parses a `String` field through `String::from_str` and maps
+/// its `Infallible` error with `e.into()`, which Rust 1.100 reports as an unreachable call, and
+/// `-D warnings` turns that into a build failure (teloxide/teloxide#1485). Drop this once
+/// teloxide-macros generates something else.
+fn start_payload(payload: String) -> Result<(String,), teloxide::utils::command::ParseError> {
+    Ok((payload,))
 }
 
 pub fn schema() -> UpdateHandler<BotError> {

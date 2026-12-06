@@ -181,7 +181,7 @@ impl VpnBackend for FakeBackend {
         }
         if self
             .recovery_failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
             return Err(BackendError::EndpointUnavailable {

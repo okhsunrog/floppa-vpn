@@ -59,7 +59,12 @@ For local development, use the Git checkout (`nix build .#cli`), not an impure
 `path:` input containing ignored `.env` files, credentials or build output.
 
 Rust builds use Crane with separate dependency artifacts for the CLI workspace
-and the standalone Tauri workspace. `Cargo.lock`, compiler/profile/features and
+and the standalone Tauri workspace. The compiler is not Nixpkgs' `rustc`: it is
+the channel `rust-toolchain.toml` pins, from rust-overlay (`minimal` profile), so
+a Nix build uses the same release as rustup and CI and meets every crate's
+`rust-version` even while Nixpkgs is still on the previous release. Bumping the
+channel there moves the Nix build too, after `nix flake update rust-overlay` if
+the locked overlay predates that release. `Cargo.lock`, compiler/profile/features and
 native build inputs determine those caches; ordinary application source edits
 do not rebuild all external Rust dependencies. The first build is still a full
 build, and final release linking (including GUI LTO) is not eliminated. Dependency

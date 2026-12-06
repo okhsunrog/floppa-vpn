@@ -30,11 +30,15 @@ let
     "floppa-tunnel-config"
     "floppa-vpn-core"
   ];
+  # The root manifest patches crates.io with this path, so every source that carries the root
+  # manifest needs it for Cargo to load the workspace, whether or not anything compiles it.
+  patches = [ "third_party/proc-macro-error2" ];
   manifests = [
     "Cargo.toml"
     "Cargo.lock"
     ".cargo"
   ]
+  ++ patches
   ++ map (member: "${member}/Cargo.toml") workspace.workspace.members;
 in
 {
@@ -45,6 +49,7 @@ in
       "Cargo.lock"
       ".cargo"
     ]
+    ++ patches
   );
   guiManifests = select (
     workspace.workspace.members
@@ -55,6 +60,7 @@ in
       "tauri-plugin-vpn"
       "floppa-client/src-tauri"
     ]
+    ++ patches
   );
   cliCode = clientCode (manifests ++ shared ++ [ "floppa" ]);
   guiCode = clientCode (
