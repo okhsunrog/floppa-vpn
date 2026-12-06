@@ -12,28 +12,28 @@
     "preview": "vp preview"
   },
   "dependencies": {
-    "@nuxt/ui": "^4.11.0",
-    "@pinia/colada": "^1.4.2",
+    "@nuxt/ui": "^4.13.1",
+    "@pinia/colada": "^1.4.9",
     "@vue/devtools-api": "^8.2.1",
     "floppa-web-shared": "workspace:*",
-    "pinia": "^4.0.3",
-    "tailwindcss": "^4.3.3",
-    "vue": "^3.5.42",
-    "vue-i18n": "^11.4.10",
-    "vue-router": "^5.3.0"
+    "pinia": "^4.1.0",
+    "tailwindcss": "^4.3.5",
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.4.25",
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "^1.2.127",
-    "@playwright/test": "^1.63.0",
-    "@tsconfig/node24": "^24.0.5",
-    "@types/node": "^26.4.0",
-    "@vitejs/plugin-vue": "^6.0.8",
+    "@iconify-json/lucide": "^1.2.164",
+    "@playwright/test": "^1.65.2",
+    "@tsconfig/node24": "^24.0.6",
+    "@types/node": "^26.6.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/tsconfig": "^0.9.1",
     "jiti": "^2.7.0",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plugin-vue-devtools": "^8.2.1",
     "vite-plus": "catalog:",
-    "vue-tsc": "^3.3.11"
+    "vue-tsc": "^3.4.0"
   }
 }

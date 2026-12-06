@@ -5,6 +5,7 @@
   cacert,
   nodejs_24,
   autoPatchelfHook,
+  xz,
   src,
   bun2nix,
   # null keeps the production server from floppa-client/src/config.ts.
@@ -39,7 +40,12 @@ stdenv.mkDerivation {
     bun
     autoPatchelfHook
   ];
-  buildInputs = [ stdenv.cc.cc.lib ];
+  # xz: the Tauri CLI's native module links liblzma (its bundler compresses packages). Nothing here
+  # runs the CLI, but autoPatchelf patches every native module in node_modules.
+  buildInputs = [
+    stdenv.cc.cc.lib
+    xz
+  ];
   # Bun's lock includes optional musl binaries as well as glibc binaries.
   # They are never selected on this glibc platform.
   autoPatchelfIgnoreMissingDeps = [ "libc.musl-x86_64.so.1" ];

@@ -45,7 +45,11 @@ android {
     buildTypes {
         getByName("debug") {
             if (providers.gradleProperty("floppaPerfTest").orNull == "true") {
-                applicationIdSuffix = ".perftest"
+                // `this.` on purpose: since 2.12 the Tauri CLI owns any line in this block that
+                // starts with `applicationIdSuffix =`, and deletes it on every build unless
+                // `bundle > android > debugApplicationIdSuffix` is set — which cannot express
+                // a suffix that only applies under -PfloppaPerfTest=true.
+                this.applicationIdSuffix = ".perftest"
                 resValue("string", "floppa_launcher_name", "Floppa PerfTest")
             }
             manifestPlaceholders["usesCleartextTraffic"] = "true"

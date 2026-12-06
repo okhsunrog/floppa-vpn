@@ -28,9 +28,7 @@ function add() {
 </script>
 <template>
   <UCard v-if="platform() === 'linux'" class="mb-4">
-    <template #header
-      ><div class="font-semibold">{{ t('routing.title') }}</div></template
-    >
+    <template #header><div class="font-semibold">{{ t('routing.title') }}</div></template>
     <p class="text-sm text-(--ui-text-muted) mb-4">{{ t('routing.description') }}</p>
     <div
       v-for="(route, index) in settings.excludedRoutes"

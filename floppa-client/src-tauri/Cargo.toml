@@ -32,7 +32,7 @@ tauri-build = { version = "2", features = ["config-json5"] }
 [dependencies]
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2.12.4", features = ["config-json5", "specta", "tray-icon", "image-png"] }
+tauri = { version = "2.13.0", features = ["config-json5", "specta", "tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-os = "2"

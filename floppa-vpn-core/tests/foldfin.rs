@@ -120,7 +120,7 @@ fn tls() -> (Arc<foldfin::server::TlsConfig>, String) {
         .unwrap()
         .unwrap();
     let mut tls = foldfin::server::TlsConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
+        tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()

@@ -25,9 +25,12 @@ fn parse(certificate: &[u8], private_key: &[u8]) -> io::Result<Arc<CertifiedKey>
         rustls_pemfile::certs(&mut &certificate[..]).collect::<io::Result<Vec<_>>>()?;
     let key = rustls_pemfile::private_key(&mut &private_key[..])?
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing TLS private key"))?;
-    let certified =
-        CertifiedKey::from_der(certificates, key, &rustls::crypto::ring::default_provider())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let certified = CertifiedKey::from_der(
+        certificates,
+        key,
+        &rustls::crypto::aws_lc_rs::default_provider(),
+    )
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     certified
         .keys_match()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -50,10 +53,10 @@ impl TlsIdentity {
 
     pub fn server_config(self: &Arc<Self>) -> Arc<rustls::ServerConfig> {
         let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
-        .expect("ring supports default TLS versions")
+        .expect("aws-lc-rs supports default TLS versions")
         .with_no_client_auth()
         .with_cert_resolver(self.clone());
         config.alpn_protocols = vec![b"h2".to_vec()];

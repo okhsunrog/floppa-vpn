@@ -447,8 +447,7 @@ const avatars = useAdminAvatars(() => visible.value.map((row) => row.user))
               class="flex justify-between gap-3 w-full rounded px-2 py-2 text-sm hover:bg-elevated"
               @click="selectPlan(name)"
             >
-              <span>{{ name }}</span
-              ><span class="tabular-nums">{{ count }}</span>
+              <span>{{ name }}</span><span class="tabular-nums">{{ count }}</span>
             </button>
           </div>
         </section>

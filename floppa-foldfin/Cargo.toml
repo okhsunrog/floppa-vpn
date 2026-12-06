@@ -13,7 +13,7 @@ foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev
 ipnet = { version = "2.12.2", features = ["serde"], optional = true }
 metrics = { workspace = true, optional = true }
 metrics-exporter-prometheus = { workspace = true, optional = true }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-pemfile = "2.2.0"
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

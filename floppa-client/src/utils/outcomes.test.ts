@@ -9,7 +9,6 @@ const connected: CycleOutcome = {
   failures: [],
 }
 const lostGaveUp: CycleOutcome = { outcome: 'lost_gave_up', protocol: 'amneziawg', passes: 3 }
-void lostGaveUp
 
 describe('isUnhandledOutcome', () => {
   it('treats everything as new before anything was handled', () => {

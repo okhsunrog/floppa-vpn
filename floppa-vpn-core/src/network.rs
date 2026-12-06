@@ -166,7 +166,10 @@ impl RouteEvents {
         if result < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(Self(tokio::io::unix::AsyncFd::new(fd)?))
+        // SAFETY: `fd` is an `OwnedFd` that was just opened and bound, and moving it into the
+        // `AsyncFd` gives it sole ownership: it stays open, and `as_raw_fd` keeps returning the
+        // same descriptor, until the `AsyncFd` drops it.
+        Ok(Self(unsafe { tokio::io::unix::AsyncFd::register(fd) }?))
     }
     async fn changed(&self) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;

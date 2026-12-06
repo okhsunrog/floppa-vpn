@@ -28,7 +28,6 @@ import { usePrivateNetworksStore } from './privateNetworksStore'
  */
 type Identical<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never
 const _phaseMatchesConnectionStatus: Identical<Phase, ConnectionStatus> = true
-void _phaseMatchesConnectionStatus
 
 /**
  * A read-only mirror of the tunnel state the Rust actor publishes.
