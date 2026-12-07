@@ -1,5 +1,6 @@
 {
   "extends": "@vue/tsconfig/tsconfig.dom.json",
+  "contentMappers": [{ "package": "vize", "extensions": [".vue"] }],
   "include": ["env.d.ts", "auto-imports.d.ts", "components.d.ts", "src/**/*", "src/**/*.vue", "../floppa-web-shared/src/**/*"],
   "exclude": ["src/**/__tests__/*"],
   "compilerOptions": {

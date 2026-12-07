@@ -153,7 +153,7 @@ export const zInstallationSummary = z.object({
     username: z.string().nullish()
 });
 
-export const zIssueRequest = z.object({
+export const zIssueRequest = z.strictObject({
     rotate: z.boolean().optional(),
     token: z.string().nullish()
 });

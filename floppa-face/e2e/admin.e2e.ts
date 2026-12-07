@@ -142,7 +142,7 @@ for (const mobile of [false, true]) {
       .fill('Frankfurt')
     const peer = mobile
       ? page.getByRole('button').filter({ hasText: 'Region: Frankfurt' }).first()
-      : page.getByRole('table').getByRole('button').filter({ hasText: 'Frankfurt' }).first()
+      : page.getByRole('table').getByRole('cell', { name: 'Frankfurt', exact: true }).first()
     await expect(peer).toBeVisible()
     await peer.click()
     await expect(page).toHaveURL(/\/admin\/users\/\d+/)

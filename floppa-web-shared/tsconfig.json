@@ -16,5 +16,6 @@
     "noFallthroughCasesInSwitch": true,
     "useDefineForClassFields": true
   },
+  "contentMappers": [{ "package": "vize", "extensions": [".vue"] }],
   "include": ["env.d.ts", "src/**/*.ts", "src/**/*.vue", "vite/**/*.ts"]
 }
