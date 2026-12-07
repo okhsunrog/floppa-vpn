@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, computed, watch, ref } from 'vue'
-import { platform } from '@tauri-apps/plugin-os'
+import { getTauriPlatform } from '../utils/tauriPlatform'
 import TunnelModeBadge from './TunnelModeBadge.vue'
 import vpnConnectedImg from '../assets/vpn-connected.png?inline'
 import vpnDisconnectedImg from '../assets/vpn-disconnected.png?inline'
@@ -17,7 +17,7 @@ import { needsAttention } from '../utils/outcomes'
 import { useRegionStore } from '../stores/regionStore'
 import { usePrivateNetworksStore } from '../stores/privateNetworksStore'
 
-const isLinux = platform() === 'linux'
+const isLinux = getTauriPlatform() === 'linux'
 const { t } = useI18n()
 const toast = useToast()
 const vpn = useVpnStore()

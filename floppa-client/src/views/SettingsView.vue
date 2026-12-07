@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isTauri } from 'floppa-web-shared'
 import { useVpnStore } from '../stores/vpnStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import ProtocolSettingsModal from '../components/ProtocolSettingsModal.vue'
@@ -17,6 +18,7 @@ import ConnectionDisplayCard from '../components/settings/ConnectionDisplayCard.
 const { t } = useI18n()
 const vpn = useVpnStore()
 const settings = useSettingsStore()
+const isTauriRuntime = isTauri()
 
 const protocolModalOpen = ref(false)
 
@@ -73,12 +75,12 @@ function openProtocolModal() {
 
          The service card comes first because it decides what the one below it means: with the
          service holding the tunnel, closing the window and quitting both leave it up. -->
-    <template v-else>
+    <template v-else-if="isTauriRuntime">
       <TunnelServiceCard />
       <WindowCloseCard />
     </template>
 
-    <DiagnosticsCard />
+    <DiagnosticsCard v-if="isTauriRuntime" />
     <AboutCard />
 
     <ProtocolSettingsModal v-model:open="protocolModalOpen" />

@@ -73,7 +73,7 @@ function setupConsoleForwarding() {
   forward('error', 'error')
 }
 
-setupConsoleForwarding()
+if (isTauri()) setupConsoleForwarding()
 console.info('[web] Frontend initialized')
 
 const app = createApp(App)
@@ -119,17 +119,19 @@ installApiInterceptors(client, authStore, {
 // no webview, so it has no localStorage, so without this it could reconnect a tunnel but never
 // replace a peer that had been deleted underneath it.
 const vpnStore = useVpnStore()
-watch(
-  () => [authStore.token, vpnStore.deviceId, vpnStore.deviceName] as const,
-  ([token, deviceId, deviceName]) => {
-    void commands.setServerSession(API_URL, token, deviceId, deviceName).then((result) => {
-      if (result.status === 'error') {
-        console.warn('[auth] the tunnel process was not given the session:', result.error)
-      }
-    })
-  },
-  { immediate: true },
-)
+if (isTauri()) {
+  watch(
+    () => [authStore.token, vpnStore.deviceId, vpnStore.deviceName] as const,
+    ([token, deviceId, deviceName]) => {
+      void commands.setServerSession(API_URL, token, deviceId, deviceName).then((result) => {
+        if (result.status === 'error') {
+          console.warn('[auth] the tunnel process was not given the session:', result.error)
+        }
+      })
+    },
+    { immediate: true },
+  )
+}
 
 // Setup router with shared routes, overriding dashboard and login
 const routes = createAppRoutes()

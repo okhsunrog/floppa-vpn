@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { platform } from '@tauri-apps/plugin-os'
+import { getTauriPlatform } from '../../utils/tauriPlatform'
 import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useVpnStore } from '../../stores/vpnStore'
 import { normalizeDestination } from '../../utils/routeExclusions'
 
 const { t } = useI18n()
+const isLinux = getTauriPlatform() === 'linux'
 const settings = useSettingsStore()
 const vpn = useVpnStore()
 const destination = ref('')
@@ -27,7 +28,7 @@ function add() {
 }
 </script>
 <template>
-  <UCard v-if="platform() === 'linux'" class="mb-4">
+  <UCard v-if="isLinux" class="mb-4">
     <template #header><div class="font-semibold">{{ t('routing.title') }}</div></template>
     <p class="text-sm text-(--ui-text-muted) mb-4">{{ t('routing.description') }}</p>
     <div

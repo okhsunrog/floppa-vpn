@@ -2,7 +2,7 @@ import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { commands, events, type Phase, type TrayView } from '../bindings'
 import { useVpnStore } from '../stores/vpnStore'
-import { platform } from '@tauri-apps/plugin-os'
+import { getTauriPlatform } from '../utils/tauriPlatform'
 
 /** A `Record` rather than an interpolated key, so a phase added in Rust fails to compile here. */
 const STATUS_KEYS: Record<Phase, string> = {
@@ -29,12 +29,12 @@ const STATUS_KEYS: Record<Phase, string> = {
  * window may be hidden, and the route behind it is whatever it happened to be.
  */
 export function useTray(): void {
+  const platform = getTauriPlatform()
+  // The tray needs a desktop Tauri window and its native event bridge.
+  if (platform === null || platform === 'android') return
+
   const { t } = useI18n()
   const vpn = useVpnStore()
-
-  // Android has no tray and no window to close; the commands answer with nothing there, and this
-  // saves the IPC that would say nothing.
-  if (platform() === 'android') return
 
   /**
    * The toggle, worded exactly as the card's own button words it.
