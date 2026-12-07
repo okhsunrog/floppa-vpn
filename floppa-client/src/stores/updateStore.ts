@@ -1,7 +1,7 @@
 import { nativeFetch } from '../utils/nativeFetch'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { platform } from '@tauri-apps/plugin-os'
+import { getTauriPlatform } from '../utils/tauriPlatform'
 import bundledChangelog from 'floppa-web-shared/changelog.json'
 import { compareSemver } from '../utils/semver'
 import { DOWNLOADS_BASE } from '../config'
@@ -91,7 +91,7 @@ interface LatestJson {
 
 // Map the running platform to its key in /downloads/latest.json `files`.
 function platformFileKey(): string | null {
-  switch (platform()) {
+  switch (getTauriPlatform()) {
     case 'android':
       return 'android'
     case 'linux':

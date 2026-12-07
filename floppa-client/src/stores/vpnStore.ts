@@ -10,13 +10,14 @@ import {
   type TunnelState,
 } from '../bindings'
 import type { ConnectionStatus } from 'floppa-web-shared'
+import { isTauri } from 'floppa-web-shared/utils'
 import { useSettingsStore } from './settingsStore'
 import { describeUnknown } from '../utils/errors'
 import { isUnhandledOutcome, planOutcomeResponse, type HandledOutcome } from '../utils/outcomes'
 import { splitBanner } from '../utils/splitRules'
 import type { IntentError } from '../bindings'
 import type { VpnError } from '../utils/vpnErrors'
-import { platform } from '@tauri-apps/plugin-os'
+import { getTauriPlatform } from '../utils/tauriPlatform'
 import { useRegionStore } from './regionStore'
 import { usePrivateNetworksStore } from './privateNetworksStore'
 
@@ -187,11 +188,7 @@ export const useVpnStore = defineStore(
     })
 
     async function initPlatform() {
-      try {
-        isAndroid.value = platform() === 'android'
-      } catch (e) {
-        console.error('[vpnStore] failed to detect the platform:', e)
-      }
+      isAndroid.value = getTauriPlatform() === 'android'
       try {
         const result = await commands.getDeviceId()
         if (result.status === 'ok') deviceId.value = result.data
@@ -243,6 +240,7 @@ export const useVpnStore = defineStore(
      * awaits the same promise rather than re-running the platform probes.
      */
     function init(): Promise<void> {
+      if (!isTauri()) return Promise.resolve()
       initialising ??= (async () => {
         await initPlatform()
         try {
@@ -278,7 +276,7 @@ export const useVpnStore = defineStore(
         split_mode: settings.splitMode,
         apps,
         allow_lan: settings.allowLan,
-        excluded_routes: platform() === 'linux' ? settings.excludedRoutes : [],
+        excluded_routes: getTauriPlatform() === 'linux' ? settings.excludedRoutes : [],
         private_routes: usePrivateNetworksStore().routes,
       }
     }

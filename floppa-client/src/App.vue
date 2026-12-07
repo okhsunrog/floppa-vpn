@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useDark } from '@vueuse/core'
-import { AppLayout, openExternal, useAuthStore } from 'floppa-web-shared'
+import { AppLayout, isTauri, openExternal, useAuthStore } from 'floppa-web-shared'
 import { useInvalidateQueries } from 'floppa-web-shared/composables/invalidate'
 import { getMeQueryKey } from 'floppa-web-shared/client/@pinia/colada.gen'
 import { useI18n } from 'vue-i18n'
@@ -19,19 +19,22 @@ const updateStore = useUpdateStore()
 const vpn = useVpnStore()
 const isDark = useDark()
 const invalidate = useInvalidateQueries()
+const isTauriRuntime = isTauri()
 
 // The tray, and with it the desktop's answer to "closing the window should not end the VPN".
 // At app scope because a tray click has to work with no window on screen at all.
 useTray()
 
 // Sync status bar icon color with app theme on Android
-watch(
-  isDark,
-  (dark) => {
-    commands.setStatusBarStyle(dark).catch(() => {})
-  },
-  { immediate: true },
-)
+if (isTauriRuntime) {
+  watch(
+    isDark,
+    (dark) => {
+      commands.setStatusBarStyle(dark).catch(() => {})
+    },
+    { immediate: true },
+  )
+}
 
 /**
  * Whose device this is, as far as the stored tunnel configs are concerned.
@@ -55,7 +58,7 @@ watch(
     if (change === 'none') return
     // The command issues its own Down and waits for the tunnel to be genuinely gone before it
     // wipes anything, so there is nothing to do before it.
-    await vpn.forgetConfigs()
+    if (isTauriRuntime) await vpn.forgetConfigs()
     // A cache that still answers `/me` for the previous user decides, among other things,
     // whether this one is thought to have a subscription.
     if (change === 'switch') await invalidate(getMeQueryKey())
@@ -126,7 +129,7 @@ async function openDownload(url: string) {
     </UModal>
 
     <ChangelogModal />
-    <WindowClosePrompt />
+    <WindowClosePrompt v-if="isTauriRuntime" />
     <RouterView />
   </AppLayout>
 </template>
