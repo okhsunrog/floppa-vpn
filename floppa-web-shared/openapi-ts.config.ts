@@ -2,7 +2,10 @@ import { defineConfig } from '@hey-api/openapi-ts'
 
 export default defineConfig({
   input: './openapi.json',
-  output: 'src/client',
+  output: {
+    path: 'src/client',
+    printer: { indentSize: 4 },
+  },
   plugins: [
     '@hey-api/typescript',
     { name: '@hey-api/sdk', validator: { request: false, response: 'zod' } },

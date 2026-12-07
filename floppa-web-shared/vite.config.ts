@@ -4,7 +4,7 @@ export default defineConfig({
   run: {
     tasks: {
       typecheck: {
-        command: 'vue-tsc --build --force',
+        command: 'tsrs --build --force --runExternalCode',
         cache: {
           input: [{ auto: true }, '!node_modules/.tmp/**'],
           output: [{ auto: true }, '!node_modules/.tmp/**'],

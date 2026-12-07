@@ -4,17 +4,14 @@
   "license": "GPL-3.0-or-later",
   "main": "./src/index.ts",
   "devDependencies": {
-    "@hey-api/openapi-ts": "^0.99.0",
+    "@hey-api/openapi-ts": "0.0.0-next-20260930190945",
     "@iconify-json/lucide": "^1.2.164",
     "@iconify/utils": "^3.1.8",
-    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/devtools-api": "^8.2.1",
     "@vue/tsconfig": "^0.9.1",
     "pinia": "^4.1.0",
-    "typescript": "catalog:",
     "vue": "^3.5.47",
-    "vue-router": "^5.6.1",
-    "vue-tsc": "^3.4.0"
+    "vue-router": "^5.6.1"
   },
   "peerDependencies": {
     "pinia": "^4.0.0",

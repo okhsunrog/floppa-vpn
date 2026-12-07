@@ -9,7 +9,7 @@ export default defineConfig({
   run: {
     tasks: {
       typecheck: {
-        command: 'vue-tsc --build --force',
+        command: 'tsrs --build --force --runExternalCode',
         cache: {
           input: [{ auto: true }, '!node_modules/.tmp/**'],
           output: [{ auto: true }, '!node_modules/.tmp/**'],
@@ -37,8 +37,8 @@ export default defineConfig({
     },
   },
   plugins: lazyPlugins(async () => {
-    const [{ default: vue }, { default: ui }, { default: vueDevTools }] = await Promise.all([
-      import('@vitejs/plugin-vue'),
+    const [{ default: vize }, { default: ui }, { default: vueDevTools }] = await Promise.all([
+      import('@vizejs/vite-plugin'),
       import('@nuxt/ui/vite'),
       import('vite-plugin-vue-devtools'),
     ])
@@ -59,7 +59,7 @@ export default defineConfig({
             },
           ]
         : []),
-      vue(),
+      vize(),
       // WARNING: The autoImport config is critical! Nuxt UI's unplugin-auto-import registers
       // "options" from useResizable.js as an auto-importable name. Since "options" is used as a
       // parameter name everywhere in the generated SDK (and in node_modules like @vue/shared,

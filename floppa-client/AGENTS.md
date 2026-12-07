@@ -9,7 +9,7 @@ This document is a concise playbook for AI agents (and humans) developing apps w
 - Build: `vp exec tauri build` (packs installers/bundles)
 - Lint/Format/Types:
   - `vp lint`, `vp fmt`, `vp check`
-  - `vp run typecheck` for the Vue-specific `vue-tsc` pass
+  - `vp run typecheck` for TypeScript and Vue checks with tsrs and the Vize content mapper
 
 Use Vite+ for runtime, package management, scripts, and frontend tools. It delegates package
 operations to the pinned Bun version; do not invoke npm/yarn/pnpm directly.
@@ -105,7 +105,7 @@ pub struct MyEvent { pub message: String }
 - `vp install` – Install dependencies with the pinned Bun package manager
 - `vp exec tauri dev` – Dev (Vite + Tauri, generates Specta bindings)
 - `vp exec tauri build` – Build installers/bundles
-- `vp run typecheck` – cached `vue-tsc` project check
+- `vp run typecheck` – cached tsrs project check with the Vize content mapper
 - `vp lint` / `vp lint --fix` – Oxlint
 - `vp fmt` / `vp fmt --check` – Oxfmt
 - `vp check` – Format, type-aware lint, and TypeScript checks

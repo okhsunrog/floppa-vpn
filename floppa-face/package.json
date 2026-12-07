@@ -27,13 +27,10 @@
     "@playwright/test": "^1.65.2",
     "@tsconfig/node24": "^24.0.6",
     "@types/node": "^26.6.11",
-    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/tsconfig": "^0.9.1",
     "jiti": "^2.7.0",
-    "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plugin-vue-devtools": "^8.2.1",
-    "vite-plus": "catalog:",
-    "vue-tsc": "^3.4.0"
+    "vite-plus": "catalog:"
   }
 }

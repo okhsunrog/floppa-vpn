@@ -1,5 +1,8 @@
 import { defineConfig } from 'vite-plus'
 
+// Vite+ does not yet forward --runExternalCode to tsrs-lint for the Vue content mapper.
+process.env.TSRS_LINT_RUN_EXTERNAL_CODE ??= '1'
+
 // Root Vite+ config: shared lint (oxlint) + format (oxfmt) for the whole
 // bun workspace. Per-package vite.config.ts files hold Vite/framework config.
 // Globs are resolved from this root, so use workspace paths.
