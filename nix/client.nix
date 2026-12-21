@@ -97,9 +97,10 @@ let
     }
   );
 in
-pkgs.callPackage ./wrap-gui.nix {
+# The wrapper only copies and wraps the compiled program, so it is built with the target's own
+# set: cross-building its hooks would compile GTK and GLib for the target from source.
+runtime.callPackage ./wrap-gui.nix {
   inherit common version unwrapped;
   inherit (args) buildInputs;
-  inherit (runtime) desktop-file-utils;
   extraAttrs = { inherit frontend cargoArtifacts; };
 }

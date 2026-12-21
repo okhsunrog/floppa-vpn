@@ -63,7 +63,9 @@ let
     }
   );
 in
-pkgs.callPackage ./wrap-cli.nix {
+# The wrapper only copies and wraps the compiled program, so it is built with the target's own
+# set: cross-building its hooks would compile GTK and GLib for the target from source.
+runtime.callPackage ./wrap-cli.nix {
   inherit common version unwrapped;
   extraAttrs = { inherit cargoArtifacts; };
 }
