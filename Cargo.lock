@@ -1668,7 +1668,9 @@ name = "floppa-vless"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "dashmap",
+ "ipnetwork",
  "metrics",
  "metrics-exporter-prometheus",
  "rustc-hash",
@@ -4688,7 +4690,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "shoes-lite"
 version = "0.1.0"
-source = "git+https://github.com/okhsunrog/shoes-lite?rev=fe11a2a10c89d0871d01b1d59f90ad39a44810b8#fe11a2a10c89d0871d01b1d59f90ad39a44810b8"
+source = "git+https://github.com/okhsunrog/shoes-lite?rev=b27aa4e9c2c476dddac21ba1f7f517b972a51dd2#b27aa4e9c2c476dddac21ba1f7f517b972a51dd2"
 dependencies = [
  "async-trait",
  "aws-lc-rs",

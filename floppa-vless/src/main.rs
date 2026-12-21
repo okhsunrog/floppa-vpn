@@ -1,3 +1,4 @@
+mod access;
 mod auth;
 mod config;
 mod registry;
@@ -61,7 +62,12 @@ async fn main() -> anyhow::Result<()> {
     let listener = registry::connect_listener(&pool)
         .await
         .context("Failed to subscribe to DB notifications")?;
-    let authenticator = Arc::new(MultiUserAuthenticator::new());
+    let resolver: Arc<dyn shoes_lite::resolver::Resolver> = Arc::new(CachingNativeResolver::new());
+    let private = config
+        .server
+        .private_mark
+        .map(|mark| access::private_selector(resolver.clone(), mark));
+    let authenticator = Arc::new(MultiUserAuthenticator::new(private));
     registry::full_sync(&pool, &authenticator)
         .await
         .context("Initial registry sync failed")?;
@@ -81,8 +87,7 @@ async fn main() -> anyhow::Result<()> {
         })
         .collect::<anyhow::Result<_>>()?;
 
-    // Create resolver and proxy selector (direct connections to internet)
-    let resolver: Arc<dyn shoes_lite::resolver::Resolver> = Arc::new(CachingNativeResolver::new());
+    // Unmarked direct connections are the default for internet destinations.
 
     let direct_chain_group = build_direct_chain_group(resolver.clone());
     // NOTE: masks must contain NetLocationMask::ANY to match all destinations.

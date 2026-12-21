@@ -20,6 +20,8 @@ pub struct VlessServerConfig {
 pub struct ServerSection {
     /// Listen address (e.g., "0.0.0.0:443")
     pub listen_addr: String,
+    /// Unset on deployments without the private egress firewall rules.
+    pub private_mark: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

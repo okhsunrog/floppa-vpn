@@ -1,24 +1,33 @@
 //! Multi-user VLESS authenticator backed by DashMap.
 
+use crate::access::{self, Grants};
 use dashmap::DashMap;
 use shoes_lite::speed_limit::Limiter;
 use shoes_lite::vless::VlessAuthenticator;
+use shoes_lite::{
+    address::NetLocation, client_proxy_selector::ClientProxySelector, resolver::Resolver,
+    tcp::tcp_handler::Revocation,
+};
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
+use tokio::sync::watch;
 
 /// Per-user info stored in the registry.
 #[derive(Debug)]
 pub struct UserInfo {
     pub user_id: i64,
     pub limiter: Limiter,
+    grants: watch::Sender<Grants>,
 }
 
 /// One user as loaded from the database for [`MultiUserAuthenticator::sync_users`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct RegistryUser {
     pub uuid: [u8; 16],
     pub user_id: i64,
     /// `None` = unlimited.
     pub speed_limit_mbps: Option<i32>,
+    pub grants: Grants,
 }
 
 /// Bytes moved for one user since the previous flush.
@@ -37,12 +46,16 @@ pub struct UserTraffic {
 pub struct MultiUserAuthenticator {
     /// Map from 16-byte VLESS UUID to user info.
     users: DashMap<[u8; 16], UserInfo>,
+    private: Option<Arc<ClientProxySelector>>,
+    pub sync_lock: tokio::sync::Mutex<()>,
 }
 
 impl MultiUserAuthenticator {
-    pub fn new() -> Self {
+    pub fn new(private: Option<Arc<ClientProxySelector>>) -> Self {
         Self {
             users: DashMap::new(),
+            private,
+            sync_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -82,12 +95,18 @@ impl MultiUserAuthenticator {
             self.users
                 .entry(user.uuid)
                 .and_modify(|existing| {
+                    if existing.user_id == user.user_id {
+                        existing.grants.send_replace(user.grants.clone());
+                    } else {
+                        existing.grants = watch::channel(user.grants.clone()).0;
+                    }
                     existing.user_id = user.user_id;
                     existing.limiter.update_speed(new_speed);
                 })
                 .or_insert_with(|| UserInfo {
                     user_id: user.user_id,
                     limiter: Limiter::new(new_speed),
+                    grants: watch::channel(user.grants).0,
                 });
         }
 
@@ -121,6 +140,7 @@ fn mbps_to_bps(mbps: Option<i32>) -> f64 {
     }
 }
 
+#[async_trait::async_trait]
 impl VlessAuthenticator for MultiUserAuthenticator {
     fn authenticate(&self, uuid: &[u8; 16]) -> bool {
         // Iterate all entries with constant-time comparison to prevent timing attacks.
@@ -130,6 +150,22 @@ impl VlessAuthenticator for MultiUserAuthenticator {
             found |= entry.key().ct_eq(uuid).unwrap_u8();
         }
         found == 1
+    }
+
+    async fn authorize_destination(
+        &self,
+        uuid: &[u8; 16],
+        target: &mut NetLocation,
+        selector: &mut Arc<ClientProxySelector>,
+        resolver: &Arc<dyn Resolver>,
+    ) -> std::io::Result<Option<Revocation>> {
+        let grants = self
+            .users
+            .get(uuid)
+            .ok_or_else(access::denied)?
+            .grants
+            .subscribe();
+        access::authorize(grants, self.private.as_ref(), target, selector, resolver).await
     }
 
     fn get_limiter(&self, uuid: &[u8; 16]) -> Option<Limiter> {
@@ -146,12 +182,16 @@ mod tests {
             uuid: [n; 16],
             user_id: n as i64,
             speed_limit_mbps: speed,
+            grants: Grants {
+                networks: Vec::new(),
+                deadline: tokio::time::Instant::now(),
+            },
         }
     }
 
     #[test]
     fn resync_drops_missing_users_and_keeps_the_rest() {
-        let auth = MultiUserAuthenticator::new();
+        let auth = MultiUserAuthenticator::new(None);
         assert!(
             auth.sync_users(vec![user(1, Some(10)), user(2, None)])
                 .is_empty()

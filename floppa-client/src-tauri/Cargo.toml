@@ -46,7 +46,7 @@ async-trait = "0.1"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2.5.3"
 # VLESS+REALITY protocol support
-shoes-lite = { git = "https://github.com/okhsunrog/shoes-lite", rev = "fe11a2a10c89d0871d01b1d59f90ad39a44810b8", version = "0.1.0" }
+shoes-lite = { git = "https://github.com/okhsunrog/shoes-lite", rev = "b27aa4e9c2c476dddac21ba1f7f517b972a51dd2", version = "0.1.0" }
 floppa-api-client = { version = "0.1.0", path = "../../floppa-api-client" }
 floppa-vpn-core = { version = "0.1.0", path = "../../floppa-vpn-core" }
 # The bridge an MCP server drives this app through, so an agent can read the DOM and click
