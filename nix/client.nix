@@ -79,7 +79,12 @@ let
       # Crane's automatic installer runs metadata in the root workspace, whose
       # lock differs from this standalone GUI workspace's lock.
       doNotPostBuildInstallCargoBinaries = true;
-      installPhaseCommand = "install -Dm755 target/release/floppa-client $out/bin/floppa-client";
+      # A cross build puts the binary under the target triple.
+      installPhaseCommand = "install -Dm755 target/${
+        lib.optionalString (
+          pkgs.stdenv.buildPlatform != pkgs.stdenv.hostPlatform
+        ) "${pkgs.stdenv.hostPlatform.rust.rustcTarget}/"
+      }release/floppa-client $out/bin/floppa-client";
       postInstall = ''
         install -Dm644 floppa-client/src-tauri/icons/128x128.png $out/share/icons/hicolor/128x128/apps/floppa-client.png
         install -Dm644 floppa-client/src-tauri/linux/floppa-client.desktop $out/share/applications/floppa-client.desktop
