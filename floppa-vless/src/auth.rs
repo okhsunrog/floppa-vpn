@@ -47,14 +47,19 @@ pub struct MultiUserAuthenticator {
     /// Map from 16-byte VLESS UUID to user info.
     users: DashMap<[u8; 16], UserInfo>,
     private: Option<Arc<ClientProxySelector>>,
+    routes: Vec<ipnetwork::Ipv4Network>,
     pub sync_lock: tokio::sync::Mutex<()>,
 }
 
 impl MultiUserAuthenticator {
-    pub fn new(private: Option<Arc<ClientProxySelector>>) -> Self {
+    pub fn new(
+        private: Option<Arc<ClientProxySelector>>,
+        routes: Vec<ipnetwork::Ipv4Network>,
+    ) -> Self {
         Self {
             users: DashMap::new(),
             private,
+            routes,
             sync_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -90,7 +95,12 @@ impl MultiUserAuthenticator {
         });
 
         // Insert new users, update existing ones
-        for user in new_users {
+        for mut user in new_users {
+            // Reject an oversized grant entirely, including a supernet that also
+            // covers a commercial client pool. Do not silently intersect it.
+            user.grants
+                .networks
+                .retain(|net| self.routes.iter().any(|route| net.is_subnet_of(*route)));
             let new_speed = mbps_to_bps(user.speed_limit_mbps);
             self.users
                 .entry(user.uuid)
@@ -191,7 +201,7 @@ mod tests {
 
     #[test]
     fn resync_drops_missing_users_and_keeps_the_rest() {
-        let auth = MultiUserAuthenticator::new(None);
+        let auth = MultiUserAuthenticator::new(None, vec![]);
         assert!(
             auth.sync_users(vec![user(1, Some(10)), user(2, None)])
                 .is_empty()

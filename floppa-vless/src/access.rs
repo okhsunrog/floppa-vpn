@@ -69,7 +69,7 @@ pub fn private_selector(
     let chain = ClientChain {
         hops: OneOrSome::One(ClientChainHop::Single(ConfigSelection::Config(client))),
     };
-    let group = build_client_chain_group(NoneOrSome::One(chain), resolver.clone());
+    let group = build_client_chain_group(NoneOrSome::One(chain), resolver);
     Arc::new(ClientProxySelector::new(vec![ConnectRule::new(
         vec![NetLocationMask::ANY],
         ConnectAction::new_allow(None, group),
@@ -158,10 +158,13 @@ mod tests {
     }
 
     fn registry() -> MultiUserAuthenticator {
-        MultiUserAuthenticator::new(Some(private_selector(
-            Arc::new(Fixture),
-            1.try_into().unwrap(),
-        )))
+        MultiUserAuthenticator::new(
+            Some(private_selector(Arc::new(Fixture), 1.try_into().unwrap())),
+            vec![
+                "10.66.66.0/24".parse().unwrap(),
+                "10.65.65.0/24".parse().unwrap(),
+            ],
+        )
     }
 
     async fn route(
@@ -192,7 +195,7 @@ mod tests {
             tokio::join!(route(&auth, 1, "mira.test"), route(&auth, 2, "mira.test"));
         assert!(allowed.unwrap().is_some());
         assert!(denied.is_err());
-        let disabled = MultiUserAuthenticator::new(None);
+        let disabled = MultiUserAuthenticator::new(None, vec![]);
         disabled.sync_users(vec![user(1, true)]);
         assert!(route(&disabled, 1, "10.66.66.2").await.is_err());
         assert!(route(&auth, 1, "10.65.65.2").await.is_err());
@@ -208,6 +211,15 @@ mod tests {
         ] {
             assert!(route(&auth, 1, blocked).await.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn broad_grants_do_not_open_a_subset_of_the_route() {
+        let auth = registry();
+        let mut grant = user(1, true);
+        grant.grants.networks = vec!["10.0.0.0/8".parse().unwrap()];
+        auth.sync_users(vec![grant]);
+        assert!(route(&auth, 1, "10.66.66.2").await.is_err());
     }
 
     #[tokio::test]

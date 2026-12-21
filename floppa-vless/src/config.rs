@@ -22,6 +22,8 @@ pub struct ServerSection {
     pub listen_addr: String,
     /// Unset on deployments without the private egress firewall rules.
     pub private_mark: Option<std::num::NonZeroU32>,
+    #[serde(default)]
+    pub private_routes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

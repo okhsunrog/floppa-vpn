@@ -67,7 +67,14 @@ async fn main() -> anyhow::Result<()> {
         .server
         .private_mark
         .map(|mark| access::private_selector(resolver.clone(), mark));
-    let authenticator = Arc::new(MultiUserAuthenticator::new(private));
+    let routes = config
+        .server
+        .private_routes
+        .iter()
+        .map(|net| net.parse())
+        .collect::<Result<Vec<_>, _>>()
+        .context("Invalid private route")?;
+    let authenticator = Arc::new(MultiUserAuthenticator::new(private, routes));
     registry::full_sync(&pool, &authenticator)
         .await
         .context("Initial registry sync failed")?;

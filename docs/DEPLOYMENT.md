@@ -292,6 +292,18 @@ The daemon's table can only narrow what the host allows. If the host firewall dr
 destinations on its own, set `[isolation] private_access_mark` and have the host accept packets
 carrying that mark; the daemon sets it on everything a grant lets through.
 
+VLESS uses the same plan grants. On a Linux proxy, set `[server] private_mark`
+to the firewall mark and `private_routes` to the routed IPv4 networks. The
+proxy accepts only grants contained in those routes, pins DNS results before
+connecting and marks only authorized TCP and UDP sockets. Omitting either
+setting disables private forwarding. The Moscow unit uses CAP_NET_RAW for
+SO_MARK and the OUTPUT rules restrict the marked sockets to their interfaces.
+
+Changes to grants, subscriptions and UUIDs trigger a registry refresh and
+cancel transfers that lost access. The registry refreshes at least every
+30 seconds while PostgreSQL is available. Private access expires with the
+subscription or after 90 seconds without a successful refresh.
+
 ## 7. Rate limits (tc)
 
 With `rate_limit.enabled = true` the daemon owns the qdiscs on each VPN interface. Useful when
