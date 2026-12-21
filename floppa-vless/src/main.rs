@@ -117,7 +117,7 @@ async fn main() -> anyhow::Result<()> {
         effective_selector: proxy_selector.clone(),
         inner_protocol: InnerProtocol::VisionVless(VisionVlessConfig {
             authenticator: authenticator.clone(),
-            udp_enabled: false,
+            udp_enabled: true,
             fallback: None,
         }),
         dest_client_chain: dest_chain,
