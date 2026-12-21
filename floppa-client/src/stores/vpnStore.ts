@@ -317,6 +317,7 @@ export const useVpnStore = defineStore(
      */
     async function connect(): Promise<CycleOutcome | null> {
       return await request(async () => {
+        await useRegionStore().applyRegionPolicy()
         await useSettingsStore().flushSettings()
         return commands.tunnelConnectConfigured(params().private_routes ?? [])
       })

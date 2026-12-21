@@ -718,7 +718,11 @@ export default {
     noNetworkHint: 'The tunnel is still up and will carry traffic as soon as there is a signal.',
 
     offlineMode: 'Offline mode',
-    offlineModeHint: 'Server unreachable. Using saved configuration.',
+    vlessUnavailable: 'This region does not offer VLESS. Choose another protocol or region.',
+    regionApplyFailed: 'Could not apply region settings to the VPN service',
+    regionLoadFailed: 'Could not load VPN regions',
+    regionChangeFailed: 'Could not change VPN region',
+    offlineModeHint: 'Could not refresh settings through the API. Using saved configuration.',
     offlineModeNoConfig: 'Server unreachable. Server connection is needed for initial VPN setup.',
     noDeviceIdentity:
       'This device could not be identified, so its VPN keys cannot be set up. Restart the app; if it keeps happening, check that the app can write to its own settings folder.',

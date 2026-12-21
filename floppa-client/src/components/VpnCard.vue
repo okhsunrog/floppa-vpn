@@ -46,8 +46,11 @@ watch(
 // while the tunnel actor is connecting or disconnecting.
 const syncingRegion = ref(false)
 const busy = computed(() => vpn.isBusy || syncingRegion.value)
+const manualUnavailable = computed(
+  () => !settingsStore.autoSelect && vpn.switcherProtocol === 'vless' && !regionStore.supportsVless,
+)
 const showProtocolPicker = computed(
-  () => !settingsStore.autoSelect && vpn.availableProtocols.length > 1,
+  () => manualUnavailable.value || (!settingsStore.autoSelect && vpn.availableProtocols.length > 1),
 )
 const showRegionPicker = computed(() => regionStore.availableRegions.length > 1)
 const canChangeRoute = computed(() => showProtocolPicker.value || showRegionPicker.value)
@@ -103,11 +106,13 @@ onMounted(async () => {
   // Preload app list for settings page (non-blocking)
   if (vpn.isAndroid) settingsStore.loadApps()
 
-  if (vpn.deviceId) {
-    await setupAutoPeer()
-    await Promise.all([regionStore.refresh(), privateNetworks.refresh()])
-  }
+  if (vpn.deviceId) await refreshDevice()
 })
+
+async function refreshDevice() {
+  await setupAutoPeer()
+  await Promise.all([regionStore.refresh(), privateNetworks.refresh()])
+}
 
 async function handleConnect() {
   // Cancelling an attempt and disconnecting a tunnel are the same request: a change of intent.
@@ -286,7 +291,7 @@ const healthDotClass = computed(() => {
             color="warning"
             variant="outline"
             size="xs"
-            @click="setupAutoPeer()"
+            @click="refreshDevice"
           />
         </template>
       </UAlert>
@@ -427,7 +432,10 @@ const healthDotClass = computed(() => {
           ]"
           @click="showRouteChangeHint"
         >
-          {{ selectedRegionLabel }} · {{ connectedProtocolLabel }}
+          <template v-if="vpn.state.protocol === 'wireguard' || vpn.state.protocol === 'amneziawg'"
+            >{{ selectedRegionLabel }} ·
+          </template>
+          {{ connectedProtocolLabel }}
         </UBadge>
         <template v-if="settingsStore.showConnectionDetails">
           <span v-if="vpn.state.assigned_ip"> IP: {{ vpn.state.assigned_ip }} </span>
@@ -505,7 +513,11 @@ const healthDotClass = computed(() => {
         :icon="vpn.isConnected ? 'i-lucide-power' : 'i-lucide-play'"
         :color="vpn.isConnected ? 'error' : 'success'"
         :loading="busy"
-        :disabled="!vpn.hasConfig || vpn.phase === 'unknown' || syncingRegion"
+        :disabled="
+          vpn.phase === 'unknown' ||
+          syncingRegion ||
+          (!vpn.isConnected && (!vpn.hasConfig || manualUnavailable || regionStore.loading))
+        "
         size="lg"
         class="w-full max-w-[200px] mt-2"
         @click="handleConnect"
@@ -546,12 +558,37 @@ const healthDotClass = computed(() => {
             icon="i-lucide-globe-2"
             class="w-full"
             :loading="regionStore.changing"
-            :disabled="busy || regionStore.changing"
+            :disabled="busy || regionStore.changing || regionStore.loading"
             @update:model-value="selectRegion"
           />
         </div>
       </div>
-      <p v-if="regionStore.error" class="text-xs text-error mt-1.5">{{ regionStore.error }}</p>
+      <p v-if="!vpn.isConnected && manualUnavailable" class="text-sm text-warning mt-2">
+        {{ t('vpn.vlessUnavailable') }}
+      </p>
+      <UAlert
+        v-if="regionStore.error"
+        class="mt-2 w-full max-w-sm"
+        color="warning"
+        variant="soft"
+        :title="
+          t(
+            regionStore.operation === 'GET /me/regions'
+              ? 'vpn.regionLoadFailed'
+              : regionStore.operation === 'VPN'
+                ? 'vpn.regionApplyFailed'
+                : 'vpn.regionChangeFailed',
+          )
+        "
+        :description="[regionStore.operation, regionStore.error].join(' — ')"
+      >
+        <template
+          v-if="setupPhase !== 'offline' && regionStore.operation === 'GET /me/regions'"
+          #actions
+        >
+          <UButton :label="t('vpn.retry')" @click="regionStore.refresh()" />
+        </template>
+      </UAlert>
     </div>
   </UCard>
 

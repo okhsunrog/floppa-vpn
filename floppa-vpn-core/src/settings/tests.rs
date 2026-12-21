@@ -163,3 +163,27 @@ fn reconnect_prefers_last_success_only_inside_the_allowlist() {
         [AmneziaWg]
     );
 }
+
+#[test]
+fn region_restriction_applies_to_cached_configs_and_recovery() {
+    let mut settings = ProtocolSettings {
+        auto_order: vec![Vless, WireGuard],
+        manual: Vless,
+        region_excludes_vless: true,
+        ..Default::default()
+    };
+    let recovery = ConnectReason::Recovery {
+        last_successful: Some(Vless),
+    };
+    for reason in [ConnectReason::User, recovery] {
+        assert_eq!(settings.plan(&Protocol::ALL, reason).unwrap(), [WireGuard]);
+        assert!(settings.plan(&[Vless], reason).is_err());
+    }
+    settings.mode = SelectionMode::Manual;
+    assert!(settings.plan(&Protocol::ALL, ConnectReason::User).is_err());
+    settings.region_excludes_vless = false;
+    assert_eq!(
+        settings.plan(&Protocol::ALL, ConnectReason::User).unwrap(),
+        [Vless]
+    );
+}

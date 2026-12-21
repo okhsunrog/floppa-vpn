@@ -1,3 +1,4 @@
+import { useSettingsStore } from './settingsStore'
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { getMyRegions, setMyRegion } from 'floppa-web-shared/client/sdk.gen'
@@ -27,9 +28,32 @@ export const useRegionStore = defineStore(
         regions.value.find((region) => region.selected) ??
         (regions.value.length === 0 ? cachedSelected.value : null),
     )
-    const supportsVless = computed(() => selected.value?.supports_vless ?? true)
+    const settings = useSettingsStore()
+    const supportsVless = computed(
+      () => selected.value?.supports_vless ?? !settings.regionExcludesVless,
+    )
+    const operation = ref<'GET /me/regions' | 'PUT /me/region' | 'VPN'>('GET /me/regions')
+
+    async function applyRegionPolicy() {
+      if (!selected.value) return
+      await settings.loadOwnerSettings()
+      settings.regionExcludesVless = !selected.value.supports_vless
+      await settings.flushSettings()
+    }
+
+    async function syncPolicy(): Promise<boolean> {
+      try {
+        await applyRegionPolicy()
+        return true
+      } catch (e) {
+        operation.value = 'VPN'
+        error.value = errorMessage(e)
+        return false
+      }
+    }
 
     async function refresh(): Promise<void> {
+      if (loading.value || changing.value) return
       loading.value = true
       error.value = null
       try {
@@ -37,15 +61,17 @@ export const useRegionStore = defineStore(
         regions.value = response.data
         cachedSelected.value = response.data.find((region) => region.selected) ?? null
       } catch (e) {
+        operation.value = 'GET /me/regions'
         error.value = errorMessage(e)
       } finally {
         loading.value = false
       }
+      await syncPolicy()
     }
 
     async function select(regionId: string): Promise<boolean> {
       const region = regions.value.find((item) => item.id === regionId)
-      if (!region?.available || region.selected) return false
+      if (loading.value || changing.value || !region?.available || region.selected) return false
 
       changing.value = true
       error.value = null
@@ -56,13 +82,14 @@ export const useRegionStore = defineStore(
           selected: item.id === regionId,
         }))
         cachedSelected.value = { ...region, selected: true }
-        return true
       } catch (e) {
+        operation.value = 'PUT /me/region'
         error.value = errorMessage(e)
         return false
       } finally {
         changing.value = false
       }
+      return syncPolicy()
     }
 
     return {
@@ -70,6 +97,8 @@ export const useRegionStore = defineStore(
       cachedSelected,
       availableRegions,
       selected,
+      operation,
+      applyRegionPolicy,
       supportsVless,
       loading,
       changing,

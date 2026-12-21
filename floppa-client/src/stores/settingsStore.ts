@@ -32,6 +32,7 @@ export const useSettingsStore = defineStore(
     // the first that works. When false, the user picks the protocol manually via
     // the switcher on the connection card.
     const autoSelect = ref(true)
+    const regionExcludesVless = ref(false)
 
     // User-defined probe order for auto-select (most preferred first). Editable in
     // the Protocol settings modal.
@@ -61,6 +62,7 @@ export const useSettingsStore = defineStore(
         protocols: {
           mode: autoSelect.value ? 'auto' : 'manual',
           auto_order: [...protocolOrder.value],
+          ...(regionExcludesVless.value ? { region_excludes_vless: true } : {}),
           manual: manualProtocol.value ?? saved.protocols.manual,
         },
         routing: {
@@ -88,6 +90,7 @@ export const useSettingsStore = defineStore(
           autoSelect.value = saved.protocols.mode === 'auto'
           protocolOrder.value = [...saved.protocols.auto_order]
           manualProtocol.value = saved.protocols.manual
+          regionExcludesVless.value = saved.protocols.region_excludes_vless ?? false
           allowLan.value = saved.routing.allow_lan
           excludedRoutes.value = [...saved.routing.excluded_routes]
           splitMode.value = saved.routing.apps.mode
@@ -110,6 +113,7 @@ export const useSettingsStore = defineStore(
     watch(
       [
         autoSelect,
+        regionExcludesVless,
         protocolOrder,
         manualProtocol,
         allowLan,
@@ -223,6 +227,7 @@ export const useSettingsStore = defineStore(
       excludedRoutes,
       showConnectionDetails,
       autoSelect,
+      regionExcludesVless,
       protocolOrder,
       manualProtocol,
       settingsError,

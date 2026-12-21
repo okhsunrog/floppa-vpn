@@ -463,11 +463,39 @@ struct SendError {
     detail: String,
     connect: bool,
 }
+// Do not stringify arbitrary sources: URLs, auth codes and response data are private.
+fn transport_failure(error: &reqwest::Error) -> String {
+    use std::error::Error;
+    if error.is_timeout() {
+        return "request timed out".into();
+    }
+    let mut source = error.source();
+    let mut kind = None;
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<io::Error>() {
+            kind = Some(io.kind());
+        }
+        let message = cause.to_string().to_ascii_lowercase();
+        if message.contains("certificate") {
+            return "TLS certificate verification failed".into();
+        }
+        if message.contains("handshake") || message.contains("tls") {
+            return "TLS handshake failed".into();
+        }
+        source = cause.source();
+    }
+    match kind {
+        Some(io::ErrorKind::UnexpectedEof) => "connection closed before the response".into(),
+        Some(k) if k != io::ErrorKind::Other => k.to_string(),
+        _ if error.is_connect() => "could not establish a connection".into(),
+        _ => "no HTTP response received".into(),
+    }
+}
 impl From<reqwest::Error> for SendError {
     fn from(error: reqwest::Error) -> Self {
         Self {
             connect: error.is_connect(),
-            detail: error.without_url().to_string(),
+            detail: transport_failure(&error),
         }
     }
 }
@@ -656,9 +684,10 @@ pub fn split_endpoint(endpoint: &str) -> Result<(String, u16), String> {
 /// Only connect errors are retried: once HTTP bytes may have been sent, replaying a POST can
 /// duplicate a purchase, consume a login code, or create a second peer.
 pub async fn execute(request: reqwest::Request) -> Result<reqwest::Response, String> {
+    let target = request.url().origin().ascii_serialization();
     tokio::time::timeout(Duration::from_secs(15), execute_inner(request))
         .await
-        .map_err(|_| "request exceeded its connection budget".to_owned())?
+        .map_err(|_| format!("{target} — request timed out after 15 s"))?
 }
 async fn execute_inner(request: reqwest::Request) -> Result<reqwest::Response, String> {
     let host = request
@@ -695,7 +724,8 @@ async fn try_candidates(
     mut candidates: watch::Receiver<Vec<IpAddr>>,
 ) -> Result<reqwest::Response, SendError> {
     let mut tried = Vec::new();
-    let mut last_error = "no usable addresses from system DNS, encrypted DNS or cache".to_owned();
+    let mut last_error =
+        format!("{host} — no usable addresses from system DNS, encrypted DNS or cache");
     loop {
         let addresses = candidates.borrow_and_update().clone();
         for ip in addresses {
@@ -717,7 +747,7 @@ async fn try_candidates(
                 Err(e) => {
                     // Do not expose URLs containing login codes in diagnostics.
                     let connect_error = e.connect;
-                    last_error = e.detail;
+                    last_error = format!("{host} ({ip}) — {}", e.detail);
                     if !connect_error {
                         return Err(SendError {
                             connect: false,
@@ -741,6 +771,23 @@ async fn try_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn failed_request_reports_endpoint_without_credentials() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let req = client_builder()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/secret?code=private"))
+            .build()
+            .unwrap();
+        let message = execute(req).await.unwrap_err();
+        assert!(message.contains(&addr.to_string()), "{message}");
+        assert!(message.contains("refused"), "{message}");
+        assert!(!message.contains("secret") && !message.contains("private"));
+    }
+
     #[tokio::test]
     async fn literals_need_no_dns() {
         let r = Resolver::new(None);

@@ -26,6 +26,9 @@ pub struct ProtocolSettings {
     /// The ordered allowlist. Never append newly supported protocols on load.
     pub auto_order: Vec<Protocol>,
     pub manual: Protocol,
+    // Preserve the user's priority across region changes and offline restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub region_excludes_vless: bool,
 }
 
 impl Default for ProtocolSettings {
@@ -34,6 +37,7 @@ impl Default for ProtocolSettings {
             mode: SelectionMode::Auto,
             auto_order: Protocol::ALL.to_vec(),
             manual: Protocol::AmneziaWg,
+            region_excludes_vless: false,
         }
     }
 }
@@ -160,7 +164,9 @@ impl ProtocolSettings {
         let mut order: Vec<_> = requested
             .iter()
             .copied()
-            .filter(|p| available.contains(p))
+            .filter(|p| {
+                available.contains(p) && !(self.region_excludes_vless && *p == Protocol::Vless)
+            })
             .collect();
         if order.is_empty() {
             return Err(SettingsError::NoAvailableProtocol);

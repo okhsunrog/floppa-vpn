@@ -26,8 +26,8 @@ export const commands = {
 	 *  write-only intent queue, there is no bad moment to ask.
 	 */
 	tunnelSetIntentUp: (order: Protocol[], params: TunnelParams) => typedError<IntentAccepted, IntentError>(__TAURI_INVOKE("tunnel_set_intent_up", { order, params })),
-	tunnelGetSettings: () => typedError<SettingsState, SettingsFault>(__TAURI_INVOKE("tunnel_get_settings")),
-	tunnelUpdateSettings: (expectedRevision: number, settings: Settings) => typedError<SettingsState, SettingsFault>(__TAURI_INVOKE("tunnel_update_settings", { expectedRevision, settings })),
+	tunnelGetSettings: () => typedError<SettingsState_Serialize, SettingsFault>(__TAURI_INVOKE("tunnel_get_settings")),
+	tunnelUpdateSettings: (expectedRevision: number, settings: Settings_Deserialize) => typedError<SettingsState_Serialize, SettingsFault>(__TAURI_INVOKE("tunnel_update_settings", { expectedRevision, settings })),
 	tunnelConnectConfigured: (privateRoutes: string[]) => typedError<IntentAccepted, IntentError>(__TAURI_INVOKE("tunnel_connect_configured", { privateRoutes })),
 	/**
 	 *  Ask for no tunnel. Also the cancel button: an intent change is how an in-flight attempt is
@@ -456,11 +456,22 @@ export type Phase =
  */
 export type Protocol = "wireguard" | "amneziawg" | "vless" | "foldfin";
 
-export type ProtocolSettings = {
+export type ProtocolSettings = ProtocolSettings_Serialize | ProtocolSettings_Deserialize;
+
+export type ProtocolSettings_Deserialize = {
 	mode: SelectionMode,
 	/**  The ordered allowlist. Never append newly supported protocols on load. */
 	auto_order: Protocol[],
 	manual: Protocol,
+	region_excludes_vless?: boolean,
+};
+
+export type ProtocolSettings_Serialize = {
+	mode: SelectionMode,
+	/**  The ordered allowlist. Never append newly supported protocols on load. */
+	auto_order: Protocol[],
+	manual: Protocol,
+	region_excludes_vless?: boolean,
 };
 
 export type RecoverySettings = { mode: "persistent" } | { mode: "limited"; rounds: number };
@@ -488,28 +499,55 @@ export type SelectionMode = "auto" | "manual";
 
 export type ServiceProblem = { kind: "not_permitted" } | { kind: "wrong_version"; theirs: number } | { kind: "unresponsive" };
 
-export type Settings = {
-	protocols: ProtocolSettings,
-	routing: RoutingSettings,
-	recovery: RecoverySettings,
-	startup: StartupSettings,
-};
+export type Settings = Settings_Serialize | Settings_Deserialize;
 
-export type SettingsDocument = {
+export type SettingsDocument = SettingsDocument_Serialize | SettingsDocument_Deserialize;
+
+export type SettingsDocument_Deserialize = {
 	schema_version: number,
 	revision: number,
-} & Settings;
+} & Settings_Deserialize;
+
+export type SettingsDocument_Serialize = {
+	schema_version: number,
+	revision: number,
+} & Settings_Serialize;
 
 /**  Public settings API errors, independent of a filesystem or transport implementation. */
 export type SettingsFault = { kind: "conflict"; expected: number; actual: number } | { kind: "busy" } | { kind: "unavailable" } | { kind: "failed"; detail: string };
 
-export type SettingsState = {
-	document: SettingsDocument,
+export type SettingsState = SettingsState_Serialize | SettingsState_Deserialize;
+
+export type SettingsState_Deserialize = {
+	document: SettingsDocument_Deserialize,
 	/**
 	 *  Revision used to construct the current intent, not a claim that the tunnel is connected.
 	 *  None for Down, bootstrap adoption, or a temporary explicit connection.
 	 */
 	intent_revision: number | null,
+};
+
+export type SettingsState_Serialize = {
+	document: SettingsDocument_Serialize,
+	/**
+	 *  Revision used to construct the current intent, not a claim that the tunnel is connected.
+	 *  None for Down, bootstrap adoption, or a temporary explicit connection.
+	 */
+	intent_revision: number | null,
+};
+
+export type Settings_Deserialize = {
+	protocols: ProtocolSettings_Deserialize,
+	routing: RoutingSettings,
+	recovery: RecoverySettings,
+	startup: StartupSettings,
+};
+
+export type Settings_Serialize = {
+	protocols: ProtocolSettings_Serialize,
+	routing: RoutingSettings,
+	recovery: RecoverySettings,
+	startup: StartupSettings,
 };
 
 export type SplitMode = "all" | "include" | "exclude";
