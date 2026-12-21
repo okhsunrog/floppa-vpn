@@ -55,8 +55,38 @@ continue to use the existing user configuration directory. Autostart runs
 `resume --if-enabled`: the saved Connect on boot preference remains authoritative;
 set `services.floppa-vpn.autostart = false` to omit this boot unit altogether.
 
-For local development, use the Git checkout (`nix build .#cli`), not an impure
-`path:` input containing ignored `.env` files, credentials or build output.
+## Incremental updates on the Framework laptop
+
+Run these from a trusted checkout as your regular user. Local changes, including
+uncommitted code, go into the packages. The service runs as root.
+
+```sh
+just local-build    # build and package without switching
+just local-update   # build and switch the current desktop
+```
+
+The first build populates Cargo's separate `local` profile for both workspaces.
+Later runs reuse incremental compilation and skip unchanged web assets. The GUI
+embeds the production frontend and works without a dev server. The helper and
+service have separate inputs, so a GUI edit leaves the running tunnel alone.
+A service or helper update can briefly interrupt the connection. Quit an
+already running GUI from the tray and reopen it to use the new executable.
+
+The recipes use the Framework configuration at `/etc/nixos`, its `nixpkgs-apps`
+pin, and the same Rust and Vite+ tools as desktop development. The generated
+flake under `target/local-update` contains only the binaries, their resources
+and packaging files. Its `cli` and `gui` output links live beside the flake.
+Keep this directory and Cargo's build directories between updates.
+
+Activation runs `framework-rebuild switch` with a one-time override of the
+`floppa-vpn` input. Review pending system configuration changes first because
+the switch applies them too. Run plain `framework-rebuild switch` to return
+to the pinned packages, or select the previous generation at boot.
+
+## Reproducible builds
+
+Use the Git checkout with `nix build .#cli` or `nix build .#gui`. Keep the
+whole checkout out of `path:` inputs to avoid including ignored credentials.
 
 Rust builds use Crane with separate dependency artifacts for the CLI workspace
 and the standalone Tauri workspace. The compiler is not Nixpkgs' `rustc`: it is

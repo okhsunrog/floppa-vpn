@@ -1,0 +1,10 @@
+[profile.local]
+inherits = "dev"
+debug = 0
+debug-assertions = false
+incremental = true
+lto = false
+opt-level = 1
+
+[profile.local.package."*"]
+opt-level = 2

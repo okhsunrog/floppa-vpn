@@ -1,16 +1,14 @@
 {
   lib,
   pkgs,
-  resourceSrc,
-  craneLib,
+  resourceSrc ? null,
+  craneLib ? null,
   version,
-}:
-let
-  resources = pkgs.callPackage ./resources.nix {
+  resources ? pkgs.callPackage ./resources.nix {
     src = resourceSrc;
     inherit version craneLib;
-  };
-in
+  },
+}:
 {
   inherit resources;
   env = {

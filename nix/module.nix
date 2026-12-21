@@ -1,4 +1,7 @@
-{ self }:
+{
+  self,
+  tmpfiles ? ../floppa/resources/tmpfiles.d/floppa-vpn.conf,
+}:
 {
   config,
   lib,
@@ -38,9 +41,11 @@ in
   };
   config = lib.mkIf cfg.enable {
     system.extraDependencies = lib.optionals cfg.keepBuildDependencies (
-      [ cfg.package.cargoArtifacts ]
+      lib.optional (cfg.package ? cargoArtifacts) cfg.package.cargoArtifacts
       ++ lib.optional (cfg.package.resources ? cargoArtifacts) cfg.package.resources.cargoArtifacts
-      ++ lib.optional (cfg.guiPackage != null) cfg.guiPackage.cargoArtifacts
+      ++ lib.optional (
+        cfg.guiPackage != null && cfg.guiPackage ? cargoArtifacts
+      ) cfg.guiPackage.cargoArtifacts
     );
     services.resolved.enable = lib.mkDefault true;
     # dhcpcd's resolvconf hook otherwise reverts per-link DNS when it discovers
@@ -81,9 +86,7 @@ in
         capabilities = "cap_net_admin+eip";
       };
     };
-    systemd.tmpfiles.rules = lib.splitString "\n" (
-      builtins.readFile ../floppa/resources/tmpfiles.d/floppa-vpn.conf
-    );
+    systemd.tmpfiles.rules = lib.splitString "\n" (builtins.readFile tmpfiles);
     systemd.sockets.floppa-vpn = {
       description = "Floppa VPN control socket";
       wantedBy = [ "sockets.target" ];

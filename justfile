@@ -465,3 +465,11 @@ package-foldfin-server: build-foldfin-server
     cargo tree --locked -p foldfin --depth 0 --prefix none | sed -n 's/.*[?]rev=\([0-9a-f]*\).*/\1/p' > release-foldfin/FOLDFIN_REVISION
     test "$(wc -c < release-foldfin/FOLDFIN_REVISION)" -eq 41
     tar -czf floppa-foldfin-release.tar.gz -C release-foldfin .
+
+# Build incremental Linux packages without touching the running tunnel.
+local-build:
+    bash scripts/local-update.sh build
+
+# Install the local packages through the Framework NixOS rebuild workflow.
+local-update:
+    bash scripts/local-update.sh switch
