@@ -196,6 +196,11 @@ pub enum SettingsFault {
     Busy,
     #[error("settings owner is unavailable")]
     Unavailable,
+    /// The settings owner is the system service, and this user may not use its socket. Never
+    /// sent by the service: a client produces it when connecting is refused, so it is not
+    /// confused with [`Unavailable`](Self::Unavailable), which means nothing could be reached.
+    #[error("this user may not use the tunnel service")]
+    NotPermitted,
     #[error("{detail}")]
     Failed { detail: String },
 }

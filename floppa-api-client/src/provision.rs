@@ -65,8 +65,8 @@ pub trait ConfigSink: Send + Sync {
 /// Why a sync did not finish the way it was meant to.
 ///
 /// A tag rather than a sentence: one caller shows these in a user's own language from a locale
-/// file, and only [`SyncError::CreateFailed`] carries text, because only it has something the
-/// server said that is worth repeating.
+/// file, and only [`SyncError::CreateFailed`] and [`SyncError::StoreFailed`] carry text, because
+/// only they have something worth repeating: the server's words, or the local store's.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncError {
     #[error("no active subscription")]
@@ -75,6 +75,12 @@ pub enum SyncError {
     PeerLimitReached,
     #[error("the server would not create a peer: {detail}")]
     CreateFailed { detail: String },
+    /// The server handed over a config and it could not be kept on this device: the sink refused
+    /// it, which on a client of the system service includes the service not letting this user in.
+    /// Not the server's doing, and it used to be reported as if it were ("the server refused to
+    /// create a config: the tunnel actor is not running").
+    #[error("a config from the server could not be stored: {detail}")]
+    StoreFailed { detail: String },
 }
 
 /// How a sync ended.
@@ -193,7 +199,7 @@ pub async fn sync_wg_family_peer(
             Ok(()) => SyncResult::Ok,
             Err(detail) => {
                 warn!("the server's {protocol} config did not import: {detail}");
-                SyncResult::Failed(SyncError::CreateFailed { detail })
+                SyncResult::Failed(SyncError::StoreFailed { detail })
             }
         },
         ConfigOutcome::NotAsked => SyncResult::Ok,
@@ -371,7 +377,7 @@ pub async fn refresh_foldfin(
             .import(config)
             .await
             .map(|()| true)
-            .map_err(|detail| SyncResult::Failed(SyncError::CreateFailed { detail })),
+            .map_err(|detail| SyncResult::Failed(SyncError::StoreFailed { detail })),
         Err(ApiFailure::Refused(r))
             if r.is(ApiErrorCode::FoldfinUnavailable) || r.is(ApiErrorCode::NotFound) =>
         {

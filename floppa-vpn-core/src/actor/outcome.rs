@@ -143,6 +143,11 @@ pub enum IntentError {
     NoUsableConfig,
     #[error("the tunnel actor is not running")]
     ActorGone,
+    /// The actor is in the system service, and this user may not use its socket. Produced by the
+    /// client when connecting is refused — distinct from [`ActorGone`](Self::ActorGone), because
+    /// the service is very likely running, and what fixes it is the user's group membership.
+    #[error("this user may not use the tunnel service")]
+    NotPermitted,
     #[error("timed out waiting for the tunnel to settle")]
     SettleTimeout,
     /// The wait for a cycle's ending gave up before the cycle did. **Not a failure of anything.**

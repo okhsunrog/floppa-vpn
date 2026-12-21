@@ -20,7 +20,11 @@ import { planOutcomeResponse } from '../utils/outcomes'
  */
 
 /** Locale keys a failed server sync can be reported under. */
-export type SyncErrorKey = 'vpn.noSubscription' | 'vpn.peerLimitReached' | 'vpn.peerCreateFailed'
+export type SyncErrorKey =
+  | 'vpn.noSubscription'
+  | 'vpn.peerLimitReached'
+  | 'vpn.peerCreateFailed'
+  | 'vpn.configStoreFailed'
 
 /** How the card reports the last sync: quietly, with an error, or as "offline". */
 export type SetupPhase = 'idle' | 'offline'
@@ -49,6 +53,10 @@ function describeFailure(outcome: Extract<SyncOutcome, { outcome: 'failed' }>): 
       return { key: 'vpn.peerLimitReached', detail: null }
     case 'create_failed':
       return { key: 'vpn.peerCreateFailed', detail: outcome.error.detail }
+    // The server did its part; keeping the config on this device did not work. Worded as such,
+    // not as the server refusing — which is what it used to say, whatever the local cause.
+    case 'store_failed':
+      return { key: 'vpn.configStoreFailed', detail: outcome.error.detail }
     default: {
       const unplanned: never = outcome.error
       return unplanned

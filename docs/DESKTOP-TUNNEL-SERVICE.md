@@ -42,7 +42,13 @@ Five answers:
   selects an independent foreground run.
 - **Forbidden** — a service *is* there and this user may not talk to it. This is not absence, and
   treating it as absence could start a competing local actor. Neither CLI nor GUI
-  falls back in this case; the user is told how to obtain access to the `floppa` group.
+  falls back in this case; the user is told how to obtain access to the `floppa` group, and that a
+  login session started before the user was added does not carry the group until they log in
+  again. The same refusal met later, by any call over the socket, keeps its own kind
+  (`RemoteActor`'s `CallFailure::NotPermitted` → `not_permitted` in `SettingsFault`, `IntentError`
+  and `ConfigError`) rather than collapsing into `unavailable` / `actor_gone`, which mean nothing
+  could be reached. The kernel refuses such a connect before the service sees it, so the service
+  can only log, at start, which group and mode its socket admits.
 - **WrongVersion** — a service is there speaking a protocol this build does not. Almost always an
   upgrade that replaced the binaries while the old service kept running. Restart it.
 - **Unresponsive** — the socket accepts connections but the service cannot answer,

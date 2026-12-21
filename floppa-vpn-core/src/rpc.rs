@@ -527,6 +527,7 @@ mod tests {
                 IntentError::EmptyOrder,
                 IntentError::NoUsableConfig,
                 IntentError::ActorGone,
+                IntentError::NotPermitted,
                 IntentError::SettleTimeout,
                 IntentError::CycleStillRunning,
             ] {
@@ -559,6 +560,7 @@ mod tests {
             for error in [
                 ConfigError::Empty,
                 ConfigError::ActorGone,
+                ConfigError::NotPermitted,
                 ConfigError::Unparseable {
                     detail: "line 3: expected `=`".into(),
                 },
@@ -702,6 +704,7 @@ mod settings_wire_tests {
         for error in [
             SettingsFault::Busy,
             SettingsFault::Unavailable,
+            SettingsFault::NotPermitted,
             SettingsFault::Conflict {
                 expected: 1,
                 actual: 2,

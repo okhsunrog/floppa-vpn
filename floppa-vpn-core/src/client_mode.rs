@@ -72,7 +72,10 @@ impl ServiceAccess {
             Self::Available | Self::Absent => None,
             Self::Forbidden { detail } => Some(format!(
                 "the tunnel service is running, but this user may not use it ({detail}).\n\
-                 Add yourself to the `floppa` group and log in again, or run this with sudo."
+                 Only members of the `floppa` group may. If you are not one, an administrator can \
+                 add you with `sudo usermod -aG floppa $USER`. If you were added recently, this \
+                 login session started before that and does not have the group yet: log out and \
+                 back in (or reboot). `id -nG` lists the groups this session has."
             )),
             Self::WrongVersion { theirs } => Some(format!(
                 "the tunnel service speaks protocol {theirs} and this build speaks \
@@ -190,8 +193,11 @@ pub async fn probe(socket_path: &Path) -> ServiceAccess {
     }
 }
 
-/// Read a failed connect for what it says about *why*.
-fn from_connect_error(socket_path: &Path, e: std::io::Error) -> ServiceAccess {
+/// Read a failed connect for what it says about *why*. Also how [`RemoteActor`]'s calls classify
+/// a refused connection, so the probe at startup and every later call agree.
+///
+/// [`RemoteActor`]: crate::remote::RemoteActor
+pub(crate) fn from_connect_error(socket_path: &Path, e: std::io::Error) -> ServiceAccess {
     use std::io::ErrorKind;
 
     match e.kind() {
@@ -347,6 +353,39 @@ mod tests {
         });
         assert_eq!(reach(&path).await, ServiceAccess::Available);
         held.abort();
+    }
+
+    /// The mapping on its own, by errno: what the kernel says when a `root:floppa 0660` socket
+    /// is opened by a session without the group (`EACCES`), when there is no socket (`ENOENT`),
+    /// and when a socket file is left with nothing listening (`ECONNREFUSED`).
+    #[test]
+    fn permission_denied_is_forbidden_and_missing_or_refused_connections_are_absent() {
+        let path = Path::new("/run/floppa-vpn/vpn.sock");
+        let read = |errno| from_connect_error(path, std::io::Error::from_raw_os_error(errno));
+        assert!(matches!(
+            read(libc::EACCES),
+            ServiceAccess::Forbidden { .. }
+        ));
+        assert!(matches!(read(libc::EPERM), ServiceAccess::Forbidden { .. }));
+        assert_eq!(read(libc::ENOENT), ServiceAccess::Absent);
+        assert_eq!(read(libc::ECONNREFUSED), ServiceAccess::Absent);
+        assert!(matches!(
+            read(libc::EIO),
+            ServiceAccess::Unresponsive { .. }
+        ));
+    }
+
+    /// What a person is told names the group and the stale-session cause, because "add yourself
+    /// to the group" is wrong advice to someone already in it whose session predates that.
+    #[test]
+    fn a_refusal_explains_the_group_and_the_login_session() {
+        let text = ServiceAccess::Forbidden {
+            detail: "Permission denied (os error 13)".into(),
+        }
+        .explain()
+        .unwrap();
+        assert!(text.contains("`floppa` group"), "{text}");
+        assert!(text.contains("log out and back in"), "{text}");
     }
 
     #[test]

@@ -13,6 +13,7 @@ import type { Protocol } from '../bindings'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePermissionsStore } from '../stores/permissionsStore'
 import { usePeerProvisioning } from '../composables/usePeerProvisioning'
+import { useTunnelOwner } from '../composables/useTunnelOwner'
 import { needsAttention } from '../utils/outcomes'
 import { useRegionStore } from '../stores/regionStore'
 import { usePrivateNetworksStore } from '../stores/privateNetworksStore'
@@ -27,6 +28,13 @@ const regionStore = useRegionStore()
 const privateNetworks = usePrivateNetworksStore()
 const { setupPhase, setupError, meQueryError, noteServerReachable, setupAutoPeer, handleOutcome } =
   usePeerProvisioning()
+/**
+ * The system service is running and this user may not use its socket. Nothing will ever be
+ * observed, so "Checking…" would never end; the mode badge above explains what to do, and every
+ * failure that follows from it (settings, a config that cannot be stored) is the same fact again.
+ */
+const { lockedOut } = useTunnelOwner()
+const noServiceAccess = computed(() => lockedOut() && vpn.phase === 'unknown')
 
 /** The store's typed error, worded. */
 const vpnErrorText = computed<string | null>(() =>
@@ -184,7 +192,7 @@ const buttonLabel = computed(() => {
     // Before anything has been observed we have no answer to give, so the button says so rather
     // than inviting an action whose effect we cannot predict.
     case 'unknown':
-      return t('status.unknown')
+      return noServiceAccess.value ? t('vpn.connect') : t('status.unknown')
     case 'connecting':
       return t('vpn.connecting')
     case 'verifying_connection':
@@ -312,7 +320,15 @@ const healthDotClass = computed(() => {
         />
       </div>
 
-      <ConnectionIndicator :status="vpn.phase" show-label class="text-xl font-semibold" />
+      <div
+        v-if="noServiceAccess"
+        class="flex items-center gap-2 text-xl font-semibold"
+        role="status"
+      >
+        <UIcon name="i-lucide-shield-alert" class="size-5 text-(--ui-warning)" />
+        <span>{{ t('status.noServiceAccess') }}</span>
+      </div>
+      <ConnectionIndicator v-else :status="vpn.phase" show-label class="text-xl font-semibold" />
 
       <!-- Auto-select probe progress: which protocol we're trying + a stepper -->
       <div v-if="vpn.attempt && vpn.attempt.total > 1" class="flex flex-col items-center gap-2">
@@ -485,7 +501,7 @@ const healthDotClass = computed(() => {
         class="mt-2 w-full max-w-sm"
       />
       <UAlert
-        v-else-if="setupError"
+        v-else-if="setupError && !lockedOut()"
         color="warning"
         :title="setupError"
         class="mt-2 w-full max-w-sm"

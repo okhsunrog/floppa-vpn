@@ -31,6 +31,10 @@ pub enum ConfigError {
     /// A transport failure, not a config problem: nothing looked at the config at all.
     #[error("the tunnel actor is not running")]
     ActorGone,
+    /// Also a transport failure: the system service refused this user its socket, so nothing
+    /// looked at the config. See [`IntentError::NotPermitted`](crate::actor::types::IntentError).
+    #[error("this user may not use the tunnel service")]
+    NotPermitted,
 }
 
 /// What the persistence task is asked to write. Only the newest matters: a later save supersedes

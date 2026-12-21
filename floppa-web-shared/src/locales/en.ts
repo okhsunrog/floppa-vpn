@@ -26,6 +26,7 @@ export default {
     disconnecting: 'Disconnecting',
     retrying: 'Reconnecting',
     unknown: 'Checking…',
+    noServiceAccess: 'No access to the tunnel service',
   },
   traffic: {
     download: 'Download',
@@ -619,6 +620,7 @@ export default {
       'Bring back the tunnel that last connected when this machine starts, without waiting for anyone to log in.',
     modeService: 'Mode: systemd service',
     modeServiceUnavailable: 'Mode: systemd service — unavailable',
+    modeServiceNoAccess: 'Mode: systemd service — no access',
     modeStandalone: 'Mode: standalone',
     serviceActive: 'The system service is holding the tunnel',
     serviceActiveDetail:
@@ -628,7 +630,7 @@ export default {
       'The VPN stops when the app quits. Installing and enabling the tunnel service lets it keep running: `sudo systemctl enable --now floppa-vpn.socket`.',
     serviceLockedOut: 'The tunnel service is running, but this user may not use it',
     serviceLockedOutDetail:
-      'Access to the service is denied. Run `sudo usermod -aG floppa $USER`, then log in again. The app will not start a separate tunnel.',
+      'Only members of the `floppa` group may use it. If you were added to the group recently, this login session started before that and does not have it yet: log out and back in, or restart the device. Otherwise ask an administrator to run `sudo usermod -aG floppa $USER`. The app will not start a separate tunnel.',
     serviceChecking: 'Checking the tunnel service…',
     serviceWrongVersion: 'The tunnel service needs a restart',
     serviceWrongVersionDetail:
@@ -721,6 +723,7 @@ export default {
     peerLimitReached:
       'You have reached your config limit. Delete a config from "My Configs" to free up a slot.',
     peerCreateFailed: 'The server refused to create a config: {detail}',
+    configStoreFailed: 'A config from the server could not be saved on this device: {detail}',
     reconnecting: 'Connection lost. Reconnecting ({current}/{max})...',
     retryingIn: 'Next attempt in {seconds}s',
     waitingForNetwork: 'Waiting for a network',
@@ -770,6 +773,8 @@ export default {
         'No config for the selected protocol. Server connection is needed to set it up.',
       recoveryUnavailable: 'Cannot safely restore the network: {detail}',
       actorGone: 'The VPN engine is not running. Restart the app.',
+      serviceNotPermitted:
+        'This user may not use the tunnel service. If you were just added to the `floppa` group, log out and back in.',
       settleTimeout: 'The tunnel did not settle in time. Try again.',
       emptyConfig: 'The config received from the server is empty.',
       unparseableConfig: 'The config received from the server could not be read: {detail}',

@@ -25,6 +25,7 @@ export default {
     disconnecting: 'Отключение',
     retrying: 'Переподключение',
     unknown: 'Проверка…',
+    noServiceAccess: 'Нет доступа к службе туннеля',
   },
   traffic: {
     download: 'Скачано',
@@ -621,6 +622,7 @@ export default {
       'Поднимать последний работавший туннель при старте машины, не дожидаясь, пока кто-нибудь войдёт в систему.',
     modeService: 'Режим: systemd service',
     modeServiceUnavailable: 'Режим: systemd service — недоступен',
+    modeServiceNoAccess: 'Режим: systemd service — нет доступа',
     modeStandalone: 'Режим: standalone',
     serviceActive: 'Туннель держит системная служба',
     serviceActiveDetail:
@@ -630,7 +632,7 @@ export default {
       'VPN отключится вместе с приложением. Чтобы туннель продолжал работать, включите службу: `sudo systemctl enable --now floppa-vpn.socket`.',
     serviceLockedOut: 'Служба туннеля работает, но этому пользователю она недоступна',
     serviceLockedOutDetail:
-      'Доступ к службе запрещён. Выполните `sudo usermod -aG floppa $USER` и войдите в систему заново. Приложение не будет запускать отдельный туннель.',
+      'Пользоваться ею могут только участники группы `floppa`. Если вас недавно добавили в группу, текущий сеанс начался раньше и ещё не получил её: выйдите из системы и войдите снова или перезагрузите устройство. Иначе попросите администратора выполнить `sudo usermod -aG floppa $USER`. Приложение не будет запускать отдельный туннель.',
     serviceChecking: 'Проверяем службу туннеля…',
     serviceWrongVersion: 'Службу туннеля нужно перезапустить',
     serviceWrongVersionDetail:
@@ -723,6 +725,7 @@ export default {
     peerLimitReached:
       'Достигнут лимит конфигов. Удалите конфиг в «Мои конфиги», чтобы освободить место.',
     peerCreateFailed: 'Сервер отказался создать конфиг: {detail}',
+    configStoreFailed: 'Конфиг с сервера не удалось сохранить на этом устройстве: {detail}',
     reconnecting: 'Соединение потеряно. Переподключение ({current}/{max})...',
     retryingIn: 'Следующая попытка через {seconds} с',
     waitingForNetwork: 'Ожидание сети',
@@ -773,6 +776,8 @@ export default {
       noUsableConfig: 'Нет конфига для выбранного протокола. Для настройки нужна связь с сервером.',
       recoveryUnavailable: 'Не удалось безопасно восстановить сеть: {detail}',
       actorGone: 'Движок VPN не запущен. Перезапустите приложение.',
+      serviceNotPermitted:
+        'Этому пользователю служба туннеля недоступна. Если вас только что добавили в группу `floppa`, выйдите из системы и войдите снова.',
       settleTimeout: 'Туннель не стабилизировался вовремя. Попробуйте ещё раз.',
       emptyConfig: 'Полученный с сервера конфиг пуст.',
       unparseableConfig: 'Не удалось прочитать конфиг с сервера: {detail}',

@@ -476,9 +476,10 @@ async fn a_config_that_does_not_import_is_a_failure_and_not_a_silent_success() {
     let result =
         sync_wg_family_peer(&api, &sink, &identity(), true, Protocol::Wireguard, true).await;
 
+    // A store failure, not the server's refusal: the server answered with a config.
     assert!(matches!(
         result,
-        SyncResult::Failed(SyncError::CreateFailed { .. })
+        SyncResult::Failed(SyncError::StoreFailed { .. })
     ));
 }
 

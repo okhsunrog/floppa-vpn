@@ -68,6 +68,70 @@ pub trait TunnelProcess: Send + Sync {
     async fn ensure_running(&self) -> Result<(), String>;
 }
 
+/// Why a call to the process holding the actor could not be made, or did not come back.
+///
+/// Two kinds because they ask for different things from a person. Being refused the socket with
+/// "permission denied" means the service is there and running and this user may not use it — on a
+/// machine where the user *was* added to the `floppa` group, almost always a login session that
+/// started before that and so does not carry the group yet. Everything else (no socket, nothing
+/// listening, a connection that dropped, a peer that would not answer) is "could not be reached",
+/// which is what every caller already reported.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CallFailure {
+    /// `connect` failed with `EACCES`/`EPERM`. The service may well be running and connected.
+    #[error("this user may not use the tunnel service ({detail})")]
+    NotPermitted { detail: String },
+    /// Anything else: no socket, nothing listening on it, or a transport that failed.
+    #[error("{detail}")]
+    Unreachable { detail: String },
+}
+
+impl CallFailure {
+    /// Read a failed `connect` on the socket. The one classification, shared with
+    /// [`client_mode`](crate::client_mode)'s startup probe so the two cannot disagree about what
+    /// "refused" means.
+    pub(crate) fn from_connect(socket_path: &std::path::Path, e: std::io::Error) -> Self {
+        match crate::client_mode::from_connect_error(socket_path, e) {
+            crate::client_mode::ServiceAccess::Forbidden { detail } => {
+                Self::NotPermitted { detail }
+            }
+            _ => Self::Unreachable {
+                detail: format!(
+                    "cannot reach the tunnel process at {}",
+                    socket_path.display()
+                ),
+            },
+        }
+    }
+}
+
+impl From<CallFailure> for SettingsFault {
+    fn from(failure: CallFailure) -> Self {
+        match failure {
+            CallFailure::NotPermitted { .. } => Self::NotPermitted,
+            CallFailure::Unreachable { .. } => Self::Unavailable,
+        }
+    }
+}
+
+impl From<CallFailure> for IntentError {
+    fn from(failure: CallFailure) -> Self {
+        match failure {
+            CallFailure::NotPermitted { .. } => Self::NotPermitted,
+            CallFailure::Unreachable { .. } => Self::ActorGone,
+        }
+    }
+}
+
+impl From<CallFailure> for ConfigError {
+    fn from(failure: CallFailure) -> Self {
+        match failure {
+            CallFailure::NotPermitted { .. } => Self::NotPermitted,
+            CallFailure::Unreachable { .. } => Self::ActorGone,
+        }
+    }
+}
+
 pub struct RemoteActor {
     client: Mutex<Option<VpnRpcClient>>,
     socket_path: PathBuf,
@@ -102,14 +166,14 @@ impl RemoteActor {
     /// Cached because tarpc multiplexes: the mirror's long poll and a user's Connect share one
     /// connection quite happily, and opening a second would only double what has to be noticed
     /// when the peer goes away.
-    async fn client(&self) -> Result<VpnRpcClient, String> {
+    async fn client(&self) -> Result<VpnRpcClient, CallFailure> {
         let mut guard = self.client.lock().await;
         if let Some(client) = guard.as_ref() {
             return Ok(client.clone());
         }
         let stream = tokio::net::UnixStream::connect(&self.socket_path)
             .await
-            .map_err(|e| format!("cannot reach the tunnel process: {e}"))?;
+            .map_err(|e| CallFailure::from_connect(&self.socket_path, e))?;
         let framed = LengthDelimitedCodec::builder().new_framed(stream);
         let transport = tarpc::serde_transport::new(framed, tokio_serde::formats::Json::default());
         let client = VpnRpcClient::new(tarpc::client::Config::default(), transport).spawn();
@@ -120,14 +184,20 @@ impl RemoteActor {
             client.state_since(Self::deadline(crate::client_mode::PROBE_DEADLINE), 0, 0),
         )
         .await
-        .map_err(|_| "the tunnel service did not answer in time".to_owned())?
-        .map_err(|e| format!("cannot identify the tunnel service: {e}"))?;
+        .map_err(|_| CallFailure::Unreachable {
+            detail: "the tunnel service did not answer in time".to_owned(),
+        })?
+        .map_err(|e| CallFailure::Unreachable {
+            detail: format!("cannot identify the tunnel service: {e}"),
+        })?;
         if published.protocol != super::rpc::PROTOCOL_VERSION {
-            return Err(format!(
-                "the tunnel service speaks protocol {} and this build speaks {}; restart the tunnel service",
-                published.protocol,
-                super::rpc::PROTOCOL_VERSION,
-            ));
+            return Err(CallFailure::Unreachable {
+                detail: format!(
+                    "the tunnel service speaks protocol {} and this build speaks {}; restart the tunnel service",
+                    published.protocol,
+                    super::rpc::PROTOCOL_VERSION,
+                ),
+            });
         }
         debug!("opened a connection to the tunnel process");
         *guard = Some(client.clone());
@@ -149,7 +219,7 @@ impl RemoteActor {
     /// A transport failure says nothing about what the actor did or did not do — the call may well
     /// have been executed — which is why nothing here retries. The caller is told it could not be
     /// asked, and the mirror tells it what actually happened a moment later.
-    async fn call<T, F, Fut>(&self, what: &str, run: F) -> Result<T, String>
+    async fn call<T, F, Fut>(&self, what: &str, run: F) -> Result<T, CallFailure>
     where
         F: FnOnce(VpnRpcClient) -> Fut,
         Fut: std::future::Future<Output = Result<T, tarpc::client::RpcError>>,
@@ -160,7 +230,9 @@ impl RemoteActor {
             Err(e) => {
                 self.drop_client().await;
                 warn!("{what} could not be delivered to the tunnel process: {e}");
-                Err(format!("{what}: {e}"))
+                Err(CallFailure::Unreachable {
+                    detail: format!("{what}: {e}"),
+                })
             }
         }
     }
@@ -184,7 +256,9 @@ impl RemoteActor {
                 .await
         })
         .await
-        .map_err(|detail| crate::rpc::SessionError::Failed { detail })?
+        .map_err(|failure| crate::rpc::SessionError::Failed {
+            detail: failure.to_string(),
+        })?
     }
 
     /// Read last-successful settings without starting the tunnel.
@@ -197,7 +271,7 @@ impl RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| IntentError::ActorGone)
+        .map_err(IntentError::from)
     }
 
     /// Ask the process holding the actor to bring back whatever it last had up.
@@ -212,7 +286,7 @@ impl RemoteActor {
             client.resume(RemoteActor::deadline(CALL_DEADLINE)).await
         })
         .await
-        .map_err(|_| IntentError::ActorGone)?
+        .map_err(IntentError::from)?
     }
 
     /// Hand the credentials this device talks to the server with over to the process holding the
@@ -236,7 +310,9 @@ impl RemoteActor {
         .await
         // A transport failure is not a refusal: nothing looked at the session, and the caller's
         // only sensible move — try again later — is the same one a failed write asks for.
-        .map_err(|detail| crate::rpc::SessionError::Failed { detail })?
+        .map_err(|failure| crate::rpc::SessionError::Failed {
+            detail: failure.to_string(),
+        })?
     }
 }
 
@@ -250,6 +326,9 @@ async fn mirror(remote: Arc<RemoteActor>, state_tx: watch::Sender<TunnelState>) 
     // which every real run differs from — so the first answer is adopted whatever its seq.
     const NO_BOOT: u64 = 0;
     let mut following = NO_BOOT;
+    // Whether the last attempt was refused the socket, so the refusal is logged once when it
+    // starts rather than every half second for as long as it lasts.
+    let mut refused = false;
 
     loop {
         let seq = state_tx.borrow().seq;
@@ -280,6 +359,7 @@ async fn mirror(remote: Arc<RemoteActor>, state_tx: watch::Sender<TunnelState>) 
                 tokio::time::sleep(RECONNECT_DELAY).await;
             }
             Ok(published) => {
+                refused = false;
                 if published.boot != following {
                     // A different run of the actor: its sequence starts again, so everything the
                     // mirror knows is from a process that is over. Adopt what it says rather than
@@ -297,6 +377,18 @@ async fn mirror(remote: Arc<RemoteActor>, state_tx: watch::Sender<TunnelState>) 
                     // have, and republishing it would wake every listener for nothing.
                     let _ = state_tx.send(published.state);
                 }
+            }
+            Err(CallFailure::NotPermitted { detail }) => {
+                if !refused {
+                    warn!(
+                        socket = %remote.socket_path.display(),
+                        "the tunnel service refused this user ({detail}). Only members of the \
+                         `floppa` group may use it, and a login session started before the user \
+                         was added does not have the group yet: log out and back in, or reboot"
+                    );
+                    refused = true;
+                }
+                tokio::time::sleep(RECONNECT_DELAY).await;
             }
             Err(_) => {
                 // The last state stands. It is what was true when we could still ask, and calling
@@ -319,7 +411,7 @@ impl TunnelControl for RemoteActor {
             client.get_settings(Self::deadline(CALL_DEADLINE)).await
         })
         .await
-        .map_err(|_| SettingsFault::Unavailable)?
+        .map_err(SettingsFault::from)?
     }
     async fn update_settings(
         &self,
@@ -336,7 +428,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| SettingsFault::Unavailable)?
+        .map_err(SettingsFault::from)?
     }
 
     fn snapshot(&self) -> TunnelState {
@@ -362,7 +454,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| IntentError::ActorGone)?
+        .map_err(IntentError::from)?
     }
 
     /// The one call whose deadline is not a failure.
@@ -379,7 +471,7 @@ impl TunnelControl for RemoteActor {
     /// from a genuinely dead actor for every caller — and making that one visible was a deliberate
     /// fix, so it must not be swallowed on the way out either.
     async fn await_cycle(&self, epoch: IntentEpoch) -> Result<CycleOutcome, IntentError> {
-        let client = self.client().await.map_err(|_| IntentError::ActorGone)?;
+        let client = self.client().await.map_err(IntentError::from)?;
         match client
             .await_cycle(RemoteActor::deadline(CYCLE_DEADLINE), epoch)
             .await
@@ -404,7 +496,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| ConfigError::ActorGone)?
+        .map_err(ConfigError::from)?
     }
     async fn import_config(&self, raw: String) -> Result<Protocol, ConfigError> {
         self.call("import_config", |client| async move {
@@ -413,7 +505,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| ConfigError::ActorGone)?
+        .map_err(ConfigError::from)?
     }
 
     async fn clear_configs(&self) -> Result<(), IntentError> {
@@ -423,7 +515,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| IntentError::ActorGone)?
+        .map_err(IntentError::from)?
     }
 
     async fn forget_preferred(&self) -> Result<(), IntentError> {
@@ -433,7 +525,7 @@ impl TunnelControl for RemoteActor {
                 .await
         })
         .await
-        .map_err(|_| IntentError::ActorGone)?
+        .map_err(IntentError::from)?
     }
 
     async fn await_quiescent(&self) {
@@ -507,5 +599,153 @@ impl crate::logging::capture::LogRelay for RemoteActor {
                     .await
             })
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Error;
+    use std::path::Path;
+
+    fn failure_for(errno: i32) -> CallFailure {
+        CallFailure::from_connect(
+            Path::new("/run/floppa-vpn/vpn.sock"),
+            Error::from_raw_os_error(errno),
+        )
+    }
+
+    /// The distinction the type exists for: "you may not" is not "there is nothing there".
+    #[test]
+    fn a_refused_connect_is_not_permitted_and_everything_else_is_unreachable() {
+        for errno in [libc::EACCES, libc::EPERM] {
+            assert!(
+                matches!(failure_for(errno), CallFailure::NotPermitted { .. }),
+                "errno {errno}"
+            );
+        }
+        for errno in [
+            libc::ENOENT,
+            libc::ECONNREFUSED,
+            libc::ENOTDIR,
+            libc::ETIMEDOUT,
+        ] {
+            assert!(
+                matches!(failure_for(errno), CallFailure::Unreachable { .. }),
+                "errno {errno}"
+            );
+        }
+    }
+
+    /// The existing kinds keep their meaning: only a refusal becomes the new one.
+    #[test]
+    fn each_failure_maps_to_its_own_kind_in_every_error_type() {
+        let refused = failure_for(libc::EACCES);
+        let missing = failure_for(libc::ENOENT);
+
+        assert_eq!(
+            SettingsFault::from(refused.clone()),
+            SettingsFault::NotPermitted
+        );
+        assert_eq!(
+            IntentError::from(refused.clone()),
+            IntentError::NotPermitted
+        );
+        assert_eq!(ConfigError::from(refused), ConfigError::NotPermitted);
+
+        assert_eq!(
+            SettingsFault::from(missing.clone()),
+            SettingsFault::Unavailable
+        );
+        assert_eq!(IntentError::from(missing.clone()), IntentError::ActorGone);
+        assert_eq!(ConfigError::from(missing), ConfigError::ActorGone);
+    }
+
+    struct AlwaysRunning;
+
+    #[async_trait::async_trait]
+    impl TunnelProcess for AlwaysRunning {
+        async fn ensure_running(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn remote_at(dir: &Path) -> Arc<RemoteActor> {
+        let spawn: crate::actor::Spawn = Arc::new(|task| {
+            tokio::spawn(task);
+        });
+        RemoteActor::new(dir, Arc::new(AlwaysRunning), &spawn)
+    }
+
+    /// End to end over a real socket: a socket this user may not open reaches every caller as
+    /// `not_permitted`, and the mirror does not invent a state for it.
+    #[tokio::test]
+    async fn a_socket_this_user_may_not_open_reaches_callers_as_not_permitted() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if unsafe { libc::geteuid() } == 0 {
+            // Root is refused nothing, so there is nothing to observe.
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        let _listener = tokio::net::UnixListener::bind(&path).unwrap();
+        // As a `root:floppa 0660` socket looks to a session without the group.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let remote = remote_at(dir.path());
+        assert_eq!(
+            remote.get_settings().await,
+            Err(SettingsFault::NotPermitted)
+        );
+        assert_eq!(
+            remote.set_intent(IntentRequest::Down).await,
+            Err(IntentError::NotPermitted)
+        );
+        assert_eq!(
+            remote.import_config("[Interface]\n".into()).await,
+            Err(ConfigError::NotPermitted)
+        );
+        assert_eq!(
+            remote.await_cycle(IntentEpoch(1)).await,
+            Err(IntentError::NotPermitted)
+        );
+        assert!(
+            remote
+                .set_session(None)
+                .await
+                .is_err_and(|e| e.to_string().contains("may not use")),
+            "the session error must say why"
+        );
+        // Unreachable is never rendered as anything but "nothing observed yet".
+        assert_eq!(remote.snapshot().phase, TunnelState::initial().phase);
+    }
+
+    /// And with nothing there at all, the kinds every caller already handled are unchanged.
+    #[tokio::test]
+    async fn a_missing_socket_keeps_the_existing_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = remote_at(dir.path());
+        assert_eq!(remote.get_settings().await, Err(SettingsFault::Unavailable));
+        assert_eq!(
+            remote.set_intent(IntentRequest::Down).await,
+            Err(IntentError::ActorGone)
+        );
+        assert_eq!(
+            remote.import_config("[Interface]\n".into()).await,
+            Err(ConfigError::ActorGone)
+        );
+    }
+
+    /// A socket file left behind by a process that is gone refuses connections: unreachable, not
+    /// refused, whatever its permission bits say to a user who may open it.
+    #[tokio::test]
+    async fn a_stale_socket_is_unreachable_not_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        drop(tokio::net::UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+        let remote = remote_at(dir.path());
+        assert_eq!(remote.get_settings().await, Err(SettingsFault::Unavailable));
     }
 }

@@ -310,7 +310,12 @@ export type BackendError =
 
 export type ConfigError = { kind: "empty" } | { kind: "unparseable"; detail: string } |
 /**  A transport failure, not a config problem: nothing looked at the config at all. */
-{ kind: "actor_gone" };
+{ kind: "actor_gone" } |
+/**
+ *  Also a transport failure: the system service refused this user its socket, so nothing
+ *  looked at the config. See [`IntentError::NotPermitted`](crate::actor::types::IntentError).
+ */
+{ kind: "not_permitted" };
 
 export type ConfigSummary = {
 	protocol: Protocol,
@@ -395,7 +400,13 @@ export type IntentAccepted = {
  */
 export type IntentEpoch = number;
 
-export type IntentError = { kind: "recovery_unavailable"; detail: string } | { kind: "invalid_config"; detail: string } | { kind: "invalid_routing"; detail: string } | { kind: "empty_order" } | { kind: "no_usable_config" } | { kind: "actor_gone" } | { kind: "settle_timeout" } |
+export type IntentError = { kind: "recovery_unavailable"; detail: string } | { kind: "invalid_config"; detail: string } | { kind: "invalid_routing"; detail: string } | { kind: "empty_order" } | { kind: "no_usable_config" } | { kind: "actor_gone" } |
+/**
+ *  The actor is in the system service, and this user may not use its socket. Produced by the
+ *  client when connecting is refused — distinct from [`ActorGone`](Self::ActorGone), because
+ *  the service is very likely running, and what fixes it is the user's group membership.
+ */
+{ kind: "not_permitted" } | { kind: "settle_timeout" } |
 /**
  *  The wait for a cycle's ending gave up before the cycle did. **Not a failure of anything.**
  *
@@ -538,7 +549,13 @@ export type SettingsDocument_Serialize = {
 } & Settings_Serialize;
 
 /**  Public settings API errors, independent of a filesystem or transport implementation. */
-export type SettingsFault = { kind: "conflict"; expected: number; actual: number } | { kind: "busy" } | { kind: "unavailable" } | { kind: "failed"; detail: string };
+export type SettingsFault = { kind: "conflict"; expected: number; actual: number } | { kind: "busy" } | { kind: "unavailable" } |
+/**
+ *  The settings owner is the system service, and this user may not use its socket. Never
+ *  sent by the service: a client produces it when connecting is refused, so it is not
+ *  confused with [`Unavailable`](Self::Unavailable), which means nothing could be reached.
+ */
+{ kind: "not_permitted" } | { kind: "failed"; detail: string };
 
 export type SettingsState = SettingsState_Serialize | SettingsState_Deserialize;
 
@@ -582,10 +599,15 @@ export type StartupSettings = {
 
 export type StepKind = "prepare_link" | "start_backend" | "address" | "endpoint_route" | "policy_routing" | "routes" | "dns" | "android_service";
 
-/**  Why a sync was refused. */
+/**  Why a sync did not finish. */
 export type SyncFailure = { kind: "no_subscription" } | { kind: "peer_limit_reached" } |
 /**  Anything else. `detail` is the server's own words, for a card that has no better ones. */
-{ kind: "create_failed"; detail: string };
+{ kind: "create_failed"; detail: string } |
+/**
+ *  The server's config arrived and could not be stored on this device. `detail` is the
+ *  store's words — not the server's, which is what this used to be mistaken for.
+ */
+{ kind: "store_failed"; detail: string };
 
 /**
  *  How a sync ended, in the words the connection card needs.
@@ -598,7 +620,7 @@ export type SyncFailure = { kind: "no_subscription" } | { kind: "peer_limit_reac
 export type SyncOutcome =
 /**  Everything this device is entitled to is provisioned and stored. */
 { outcome: "ok" } |
-/**  The server answered, and refused. */
+/**  The sync did not finish: the server refused, or what it sent could not be stored. */
 { outcome: "failed"; error: SyncFailure } |
 /**  Nothing was learned and nothing was changed — no server, or nobody signed in. */
 { outcome: "offline" };

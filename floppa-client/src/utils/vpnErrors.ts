@@ -40,6 +40,9 @@ export const VPN_ERROR_KEYS: Record<Exclude<VpnErrorKind, 'attempt_failed'>, str
   empty_order: 'vpn.errors.emptyOrder',
   no_usable_config: 'vpn.errors.noUsableConfig',
   actor_gone: 'vpn.errors.actorGone',
+  // The system service refused this user its socket: not a stopped engine, and restarting the app
+  // would not help — the session's group membership would.
+  not_permitted: 'vpn.errors.serviceNotPermitted',
   settle_timeout: 'vpn.errors.settleTimeout',
   empty: 'vpn.errors.emptyConfig',
   unparseable: 'vpn.errors.unparseableConfig',

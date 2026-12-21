@@ -27,13 +27,13 @@ use specta::Type;
 pub enum SyncOutcome {
     /// Everything this device is entitled to is provisioned and stored.
     Ok,
-    /// The server answered, and refused.
+    /// The sync did not finish: the server refused, or what it sent could not be stored.
     Failed { error: SyncFailure },
     /// Nothing was learned and nothing was changed — no server, or nobody signed in.
     Offline,
 }
 
-/// Why a sync was refused.
+/// Why a sync did not finish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncFailure {
@@ -41,6 +41,11 @@ pub enum SyncFailure {
     PeerLimitReached,
     /// Anything else. `detail` is the server's own words, for a card that has no better ones.
     CreateFailed {
+        detail: String,
+    },
+    /// The server's config arrived and could not be stored on this device. `detail` is the
+    /// store's words — not the server's, which is what this used to be mistaken for.
+    StoreFailed {
         detail: String,
     },
 }
@@ -55,6 +60,7 @@ impl From<SyncResult> for SyncOutcome {
                     SyncError::NoSubscription => SyncFailure::NoSubscription,
                     SyncError::PeerLimitReached => SyncFailure::PeerLimitReached,
                     SyncError::CreateFailed { detail } => SyncFailure::CreateFailed { detail },
+                    SyncError::StoreFailed { detail } => SyncFailure::StoreFailed { detail },
                 },
             },
         }

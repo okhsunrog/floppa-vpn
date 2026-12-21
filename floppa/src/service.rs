@@ -92,6 +92,7 @@ fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
     if let Some(listener) =
         rpc_listener::inherited_listener().context("reading the socket systemd passed")?
     {
+        log_who_may_connect(&std::path::Path::new(SYSTEM_SOCKET_DIR).join(SOCKET_NAME));
         return Ok(rpc_server::serve_on_listener(listener, handle, session));
     }
 
@@ -111,6 +112,32 @@ fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     restrict_to_owner(&socket)?;
     Ok(server)
+}
+
+/// Say in the journal who the socket admits.
+///
+/// A client refused by the socket's mode never reaches this process — the kernel turns it away at
+/// `connect` — so the service cannot log the refusal itself. What it can do is leave the rule in
+/// the journal next to its own start, so whoever reads `journalctl -u floppa-vpn` after a client
+/// reported "permission denied" sees the cause: only the socket's group may connect, and a login
+/// session keeps the groups it started with.
+fn log_who_may_connect(socket: &std::path::Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    match std::fs::metadata(socket) {
+        Ok(meta) => tracing::info!(
+            socket = %socket.display(),
+            gid = meta.gid(),
+            mode = format_args!("{:o}", meta.permissions().mode() & 0o777),
+            "serving on the socket systemd passed; only members of its group may connect, and a \
+             login session started before its user joined the group is refused until they log in again"
+        ),
+        Err(e) => tracing::info!(
+            socket = %socket.display(),
+            error = %e,
+            "serving on the socket systemd passed; could not read its owner and mode"
+        ),
+    }
 }
 
 /// The server session, kept in the state directory on a client's behalf.

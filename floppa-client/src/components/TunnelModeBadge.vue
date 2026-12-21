@@ -8,13 +8,14 @@ import { useTunnelOwner } from '../composables/useTunnelOwner'
 // losing the service never makes this client a standalone owner.
 const { t } = useI18n()
 const settings = useSettingsStore()
-const { owner, refresh } = useTunnelOwner()
+const { owner, refresh, lockedOut } = useTunnelOwner()
 const label = computed(() => {
   switch (owner.value?.kind) {
     case 'service':
       return t('settings.modeService')
     case 'service_unavailable':
-      return t('settings.modeServiceUnavailable')
+      // Refused, not broken: the service is there and running, and this user may not use it.
+      return t(lockedOut() ? 'settings.modeServiceNoAccess' : 'settings.modeServiceUnavailable')
     case 'in_process':
       return t('settings.modeStandalone')
     default:
@@ -42,7 +43,18 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshOwner))
     />
     <span>{{ label }}</span>
   </div>
-  <div v-if="settings.settingsError" class="text-xs text-(--ui-error)" role="alert">
+  <!-- What to do about it, where the user is looking: the status below cannot say anything else. -->
+  <UAlert
+    v-if="lockedOut()"
+    color="warning"
+    variant="soft"
+    icon="i-lucide-shield-alert"
+    :title="t('settings.serviceLockedOut')"
+    :description="t('settings.serviceLockedOutDetail')"
+    class="w-full max-w-sm text-left"
+  />
+  <!-- With the socket refused, the settings failing to load is the same fact again, as raw JSON. -->
+  <div v-else-if="settings.settingsError" class="text-xs text-(--ui-error)" role="alert">
     {{ settings.settingsError }}
     <UButton
       size="xs"

@@ -23,6 +23,19 @@ describe('applySyncResult', () => {
 
     applySyncResult(state, { outcome: 'failed', error: { kind: 'create_failed', detail: 'x' } })
     expect(state).toEqual({ phase: 'idle', errorKey: 'vpn.peerCreateFailed', errorDetail: 'x' })
+  })
+
+  it('reports a config that could not be stored as a local failure, not a server refusal', () => {
+    const state = emptySetupState()
+    applySyncResult(state, {
+      outcome: 'failed',
+      error: { kind: 'store_failed', detail: 'this user may not use the tunnel service' },
+    })
+    expect(state).toEqual({
+      phase: 'idle',
+      errorKey: 'vpn.configStoreFailed',
+      errorDetail: 'this user may not use the tunnel service',
+    })
 
     applySyncResult(state, { outcome: 'ok' })
     expect(state.phase).toBe('idle')
