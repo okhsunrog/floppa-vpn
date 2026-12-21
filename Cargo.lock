@@ -1551,6 +1551,7 @@ dependencies = [
  "anyhow",
  "clap",
  "floppa-core",
+ "floppa-tunnel-config",
  "foldfin",
  "ipnet",
  "metrics",
@@ -1655,6 +1656,7 @@ name = "floppa-tunnel-config"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "foldfin",
  "gotatun",
  "ipnetwork",
  "serde",
@@ -1749,7 +1751,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 [[package]]
 name = "foldfin"
 version = "0.1.0"
-source = "git+https://github.com/okhsunrog/foldfin?rev=e09b3d2819463a0845995855bbe61591b79cd7a5#e09b3d2819463a0845995855bbe61591b79cd7a5"
+source = "git+https://github.com/okhsunrog/foldfin?rev=87f068b41a6ff2f56357047382177becefdf072c#87f068b41a6ff2f56357047382177becefdf072c"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1763,6 +1765,7 @@ dependencies = [
  "quinn",
  "rustls",
  "rustls-pemfile",
+ "socket2",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
@@ -2036,7 +2039,7 @@ dependencies = [
 [[package]]
 name = "h3"
 version = "0.0.8"
-source = "git+https://github.com/okhsunrog/foldfin?rev=e09b3d2819463a0845995855bbe61591b79cd7a5#e09b3d2819463a0845995855bbe61591b79cd7a5"
+source = "git+https://github.com/okhsunrog/foldfin?rev=87f068b41a6ff2f56357047382177becefdf072c#87f068b41a6ff2f56357047382177becefdf072c"
 dependencies = [
  "bytes",
  "fastrand",
@@ -2049,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "h3-datagram"
 version = "0.0.2"
-source = "git+https://github.com/okhsunrog/foldfin?rev=e09b3d2819463a0845995855bbe61591b79cd7a5#e09b3d2819463a0845995855bbe61591b79cd7a5"
+source = "git+https://github.com/okhsunrog/foldfin?rev=87f068b41a6ff2f56357047382177becefdf072c#87f068b41a6ff2f56357047382177becefdf072c"
 dependencies = [
  "bytes",
  "h3",
@@ -2059,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "h3-quinn"
 version = "0.0.10"
-source = "git+https://github.com/okhsunrog/foldfin?rev=e09b3d2819463a0845995855bbe61591b79cd7a5#e09b3d2819463a0845995855bbe61591b79cd7a5"
+source = "git+https://github.com/okhsunrog/foldfin?rev=87f068b41a6ff2f56357047382177becefdf072c#87f068b41a6ff2f56357047382177becefdf072c"
 dependencies = [
  "bytes",
  "futures",
@@ -4818,9 +4821,9 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.5"
+version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",

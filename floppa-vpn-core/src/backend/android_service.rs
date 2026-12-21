@@ -12,9 +12,7 @@
 //! ends have moved into one process.
 
 use super::{BackendError, VpnBackend};
-use crate::actor::types::{
-    Observation, RawStats, RunningTunnel, TunnelObservation, TunnelParams, WorldView,
-};
+use crate::actor::types::{Observation, RunningTunnel, TunnelObservation, TunnelParams, WorldView};
 use crate::platform::TunParams;
 use crate::service_state::{GenerationPhase, ServiceRegistry, ServiceState, Started};
 use crate::state::ProtocolConfig;
@@ -230,10 +228,7 @@ impl VpnBackend for AndroidServiceBackend {
                 starting: service.as_ref().is_some_and(|s| s.starting()),
                 tun_ready: service.as_ref().is_some_and(|s| s.tun_ready()),
                 start_error: service.as_ref().and_then(|s| s.error()),
-                raw_stats: stats.map(|s| RawStats {
-                    tx_bytes: s.tx_bytes,
-                    rx_bytes: s.rx_bytes,
-                }),
+                raw_stats: stats,
                 last_packet_secs: self.tunnel_manager.get_last_packet_received().await,
             }),
         }

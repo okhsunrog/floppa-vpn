@@ -115,8 +115,16 @@ impl TunnelObservation {
     }
 }
 
+/// The confirmed Foldfin transport for the observed carrier, never inferred from its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum FoldfinCarrier {
+    H2,
+    H3,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RawStats {
+    pub foldfin_carrier: Option<FoldfinCarrier>,
     pub tx_bytes: u64,
     pub rx_bytes: u64,
 }

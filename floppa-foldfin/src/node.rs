@@ -359,7 +359,11 @@ impl Node {
                 Ok::<_, sqlx::Error>(listener)
             }).await.context("notification setup timed out")??;
             self.synchronize().await.context("initial grant synchronization")?;
-            let server = self.registry.server(tls)?;
+            if let Err(error) = foldfin::h3_transport::tune_udp_socket(&udp) {
+                tracing::debug!(%error, "using OS UDP buffer limits");
+            }
+            let tuning: floppa_tunnel_config::foldfin::Tuning = self.config.tuning;
+            let server = self.registry.server(tls)?.with_transport_config(tuning.server());
             let h2 = server.clone();
             let mut stop_h2 = stopped.clone();
             tasks.spawn(async move { h2.serve(tcp, async { let _ = stop_h2.wait_for(|v| *v).await; }).await });
@@ -390,6 +394,9 @@ impl Node {
                 }
                 self.registry.prune_expired();
                 let stats = self.router.stats();
+                metrics::gauge!("floppa_foldfin_router_queued_bytes").set(stats.queued_bytes as f64);
+                metrics::gauge!("floppa_foldfin_router_peak_queued_bytes").set(stats.peak_queued_bytes as f64);
+                metrics::gauge!("floppa_foldfin_router_global_budget_drops").set(stats.global_budget_drops as f64);
                 metrics::gauge!("floppa_foldfin_router_queue_drops").set(stats.full_queue_drops as f64);
                 metrics::gauge!("floppa_foldfin_router_unroutable_packets").set(stats.unroutable_packets as f64);
             }

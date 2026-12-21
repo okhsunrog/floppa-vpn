@@ -19,16 +19,20 @@ TLS uses rustls. The former Chrome/BoringSSL backend has been removed.
 
 ## Provision and connect
 
-`floppa-vpn-core` and `floppa-foldfin` use the public
+`floppa-vpn-core`, `floppa-foldfin` and the optional transport adapter in
+`floppa-tunnel-config` use the public
 [Foldfin repository](https://github.com/okhsunrog/foldfin), pinned to a full Git
-revision. The root workspace and standalone Tauri workspace patch `h3`,
+revision (`87f068b41a6ff2f56357047382177becefdf072c`). The root workspace and standalone Tauri workspace patch `h3`,
 `h3-datagram` and `h3-quinn` from the same revision. Update all Foldfin revisions
 and both lockfiles together. No adjacent Foldfin checkout is required.
 
 Sign in and select a region through the normal Floppa flow. On Linux and Android,
 peer synchronization registers the installation and calls `/me/foldfin/config`.
 The returned configuration is stored through the tunnel actor and Foldfin becomes
-available in the ordinary protocol selector. No manual import is required.
+available in the ordinary protocol selector when the plan enables Foldfin and the
+selected region has an enabled node. No manual import is required. The connection
+card shows the running carrier as `Foldfin · H2` or `Foldfin · H3`. If the service
+omits the carrier, the card shows just `Foldfin`.
 
 A refresh submits the stored credential to obtain current network metadata without
 rotating it. Only an explicit conflict causes one rotation attempt; an unanswered
@@ -69,11 +73,20 @@ The cached network plan carries both address families, canonical routes, explici
 exclusions, DNS and an MTU of 1280. Android derives routes from this plan instead
 of unconditionally capturing all traffic. Desktop setup records each address
 separately in rollback. Android owns "block connections without VPN" behavior.
-`auto` gives H3 a two-second candidate budget, then tries H2 on network or
-capability failure within a shared 15-second deadline. Certificate, authorization
-and malformed-protocol failures never trigger transport fallback. `h2_only` and
-`h3_only` force their respective transport. Both use the same persistent packet
-session; network changes replace its carrier while retaining the device.
+
+On a cold path, `auto` gives the QUIC handshake up to two seconds before opening
+TCP. A certificate or socket preparation failure stops the attempt. Foldfin then
+compares available H2 and H3 probes without credentials, preferring H3 unless H2
+is materially faster. Only one authenticated CONNECT-IP runs at a time. The
+attachment deadline is 15 seconds per address. Only network or capability errors
+allow transport fallback. `h2_only` and `h3_only` force their respective transport.
+
+After a carrier loss, Auto prefers the other transport for 60 seconds on the same
+address. A network change clears this history. The actor keeps the packet device
+and session across carrier changes. A healthy carrier stays in use when the
+cooldown expires. The optional `tuning` object comes from the regional node's
+[transport settings](FOLDFIN-SERVER.md#transport-settings).
+
 Initial connection walks the configured endpoints and their resolved address
 candidates through Floppa's shared resolver and rollback ladder. Carrier-only
 recovery refreshes DNS through its session underlay and walks configured endpoints
@@ -93,10 +106,6 @@ Arbitrary host/LAN routes in the GUI do
 not grant access: the server's grant must permit them as well. Full internet
 routing requires a server grant, forwarding and egress setup; importing `0.0.0.0/0`
 alone does not configure server NAT or firewall.
-
-The CLI does not auto-fetch Foldfin credentials yet. A Foldfin API provisioning
-request reports this explicitly instead of fetching a VLESS URI. The WG peer
-repair watcher does not repair Foldfin as a WireGuard peer.
 
 ## Implemented server boundary
 
@@ -205,10 +214,11 @@ released. The suite uses rustls with H2 and H3; Chrome profile support was remov
 provision tests remain enabled. Android arm64 compilation is distinct from Android
 runtime acceptance.
 
-Run `uv run --no-project tests/integration/test_foldfin.py` for real Linux actor/TUN acceptance
-in disposable namespaces. It builds both checkouts, checks MTU, routed
-TCP/FIN/UDP/DNS/ICMP, and verifies address/route rollback on Ctrl+C. It skips DNS
-configuration and uses an isolated config directory; host routes/DNS are untouched.
+Use `uv run --no-project tests/integration/test_foldfin_node.py` with the
+[node test prerequisites](FOLDFIN-SERVER.md#validation-boundary) and
+`--actor-binary` for Linux actor/TUN acceptance in disposable namespaces.
+The test checks IPv4 and IPv6 traffic before and after H3 to H2 recovery,
+then checks interface removal. It leaves host routes and system DNS untouched.
 
 ## Underlay validation (2026-10-15)
 

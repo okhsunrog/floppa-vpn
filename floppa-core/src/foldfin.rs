@@ -1,6 +1,7 @@
 //! Foldfin control-plane records. No transport engine or packet processing here.
 use crate::{DbPool, FloppaError};
 use chrono::{DateTime, Utc};
+use floppa_tunnel_config::foldfin::Tuning;
 use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,6 +29,8 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
+    #[serde(default, skip_serializing_if = "Tuning::is_default")]
+    pub tuning: Tuning,
     pub endpoints: Vec<String>,
     pub server_name: String,
     pub ipv4_pool: Ipv4Network,
@@ -147,14 +150,18 @@ impl NodeConfig {
                 routes.push(*route);
             }
         }
-        serde_json::json!({
+        let mut document = serde_json::json!({
             "version": 2, "endpoints": self.endpoints, "server_name": self.server_name,
             "token": token, "transport": "auto", "additional_ca_pem": self.additional_ca_pem,
             "network": { "revision": revision, "addresses": self.addresses(slot).into_iter().map(|ip| {
                 format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 })
             }).collect::<Vec<_>>(), "peers": self.addresses(1), "routes": routes,
                 "excluded_routes": [], "dns": self.dns, "mtu": 1280 }
-        })
+        });
+        if !self.tuning.is_default() {
+            document["tuning"] = serde_json::json!(self.tuning);
+        }
+        document
     }
 }
 

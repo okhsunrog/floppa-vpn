@@ -280,6 +280,15 @@ async fn manager_lifecycle(transport: &str, h3: bool, discovery: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(manager.meta().await.unwrap().protocol, Protocol::Foldfin);
+    let selected = if h3 {
+        floppa_vpn_core::actor::types::FoldfinCarrier::H3
+    } else {
+        floppa_vpn_core::actor::types::FoldfinCarrier::H2
+    };
+    assert_eq!(
+        manager.get_stats().await.unwrap().foldfin_carrier,
+        Some(selected)
+    );
     assert_eq!(manager.get_last_packet_received().await, None);
     let request = packet([192, 0, 2, 2], [192, 0, 2, 1]);
     input.send(request.clone()).await.unwrap();
@@ -309,6 +318,7 @@ async fn manager_lifecycle(transport: &str, h3: bool, discovery: bool) {
     );
     // Notification invalidates the carrier; only the actor starts a new attempt.
     manager.notify_network_changed_for(42).await.unwrap();
+    assert_eq!(manager.get_stats().await.unwrap().foldfin_carrier, None);
     assert_eq!(
         manager.carrier_health().await,
         Some(floppa_vpn_core::actor::types::CarrierHealth::Lost)
@@ -330,6 +340,10 @@ async fn manager_lifecycle(transport: &str, h3: bool, discovery: bool) {
         } else {
             2
         }
+    );
+    assert_eq!(
+        manager.get_stats().await.unwrap().foldfin_carrier,
+        Some(selected)
     );
     if discovery {
         assert_eq!(
@@ -814,5 +828,32 @@ async fn authorization_failure_is_terminal_on_both_carriers() {
         assert_eq!(dropped.load(Ordering::SeqCst), 2);
         stop.send(()).unwrap();
         server_task.await.unwrap().unwrap();
+    }
+}
+
+#[test]
+fn tuning_persists_and_invalid_values_fail_closed() {
+    let mut raw: serde_json::Value = serde_json::from_str(&document("localhost:443", "")).unwrap();
+    let original = ProtocolConfig::parse(&raw.to_string()).unwrap();
+    assert!(!serde_json::to_string(&original).unwrap().contains("tuning"));
+    raw["config"]["tuning"] =
+        serde_json::json!({"queue":"adaptive","quic_cc":"bbr","upload_mbps":8});
+    let parsed = ProtocolConfig::parse(&raw.to_string()).unwrap();
+    let persisted = serde_json::to_string(&parsed).unwrap();
+    let ProtocolConfig::Foldfin(config) = ProtocolConfig::parse(&persisted).unwrap() else {
+        unreachable!()
+    };
+    let client = config.tuning().client();
+    assert_eq!(client.queue, foldfin::transport::QueuePolicy::Adaptive);
+    assert_eq!(client.congestion, foldfin::transport::Congestion::Bbr);
+    assert_eq!(client.vpn_rate_mbps.unwrap().get(), 8);
+    assert!(!format!("{config:?}").contains(TOKEN));
+    for invalid in [
+        serde_json::json!({"queue":"unknown"}),
+        serde_json::json!({"quic_cc":"invalid"}),
+        serde_json::json!({"upload_mbps":0}),
+    ] {
+        raw["config"]["tuning"] = invalid;
+        assert!(ProtocolConfig::parse(&raw.to_string()).is_err());
     }
 }

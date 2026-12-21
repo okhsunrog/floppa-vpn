@@ -94,6 +94,8 @@ pub enum IntentView {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, Type)]
 pub struct TrafficStats {
+    /// Absent on older services, on other protocols and while Foldfin is recovering.
+    pub foldfin_carrier: Option<super::world::FoldfinCarrier>,
     pub tx_bytes: u64,
     pub rx_bytes: u64,
     pub tx_bytes_per_sec: f64,

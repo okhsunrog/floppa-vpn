@@ -33,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--node-binary", type=Path, required=True)
     parser.add_argument("--client-binary", type=Path, required=True)
+    parser.add_argument("--actor-binary", type=Path, help="foldfin_recovery example with sibling network helper")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--database-url",
@@ -209,6 +210,7 @@ def main():
             "extendedKeyUsage=serverAuth",
         )
         config = output / "config.toml"
+        tuning = '[public.tuning]\nqueue = "adaptive"\nquic_cc = "cubic"' if args.actor_binary else ""
         config.write_text(f"""region = "singapore"
 listen = "0.0.0.0:8443"
 interface = "ff-tun"
@@ -225,6 +227,7 @@ ipv6_pool = "fd33::/120"
 routes = ["198.19.78.0/30", "fd42:78::/126"]
 allow_destinations = ["198.19.78.0/30", "fd42:78::/126"]
 dns = ["198.19.78.2"]
+{tuning}
 """)
         secret_file = output / "secrets.toml"
         secret_file.write_text("database_url = " + json.dumps(args.database_url) + "\n")
@@ -369,6 +372,89 @@ print("IPv4/IPv6 TCP and UDP echo passed")
                 result + "IPv4/IPv6 ICMP passed\n"
             )
             stop(process)
+        if args.actor_binary:
+            # The actor owns interface setup and teardown. Remove the CLI fixture
+            # first so no leftover route can make a broken actor look connected.
+            ns(client, "ip", "tuntap", "del", "dev", "ff-tun", "mode", "tun")
+            ns(client, "ip", "route", "add", "default", "via", "192.0.2.1")
+            actor_config = output / "actor.json"
+            actor_config.write_text(json.dumps({
+                "protocol": "foldfin",
+                "config": {
+                    "version": 2, "endpoints": ["192.0.2.1:8443"],
+                    "server_name": "localhost", "additional_ca_pem": cert.read_text(),
+                    "transport": "auto", "token": token,
+                    "tuning": {"queue": "adaptive", "quic_cc": "cubic"},
+                    "network": {
+                        "revision": 1, "mtu": 1280,
+                        "addresses": ["10.233.0.2/32", "fd33::2/128"],
+                        "peers": ["10.233.0.1", "fd33::1"],
+                        "routes": ["198.19.78.0/30", "fd42:78::/126"], "dns": [],
+                    },
+                },
+            }))
+            actor_config.chmod(0o600)
+            # Use private mounts for the ownership lock and the rollback journal.
+            # Never contact an installed service or read its state.
+            owner, state = output / "owner", output / "state"
+            for directory in (owner, state):
+                run("sudo", "-n", "install", "-d", "-o", "root", "-g", "root",
+                    "-m", "700", str(directory))
+            actor_log = output / "actor.log"
+            log = actor_log.open("w")
+            files.append(log)
+            actor = subprocess.Popen([
+                "sudo", "-n", "ip", "netns", "exec", client, "unshare",
+                "--mount", "--propagation", "private", "sh", "-ec",
+                'mount --bind "$1" /run/floppa-vpn; mount --bind "$2" /var/lib/floppa-vpn; shift 2; exec "$@"',
+                "sh", str(owner), str(state), "env", f"XDG_CONFIG_HOME={output}/config",
+                f"TMPDIR={output}", str(args.actor_binary.resolve()), str(actor_config),
+            ], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            processes.append(actor)
+
+            def wait_carrier(expected, seconds=35):
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    if actor.poll() is not None:
+                        raise RuntimeError("Floppa actor stopped, inspect actor.log")
+                    for line in reversed(actor_log.read_text().splitlines()):
+                        if not line.startswith("{") or not line.endswith("}"):
+                            continue
+                        snapshot = json.loads(line)
+                        if snapshot.get("carrier") == expected and snapshot["phase"] == "connected":
+                            return snapshot
+                        break
+                    time.sleep(0.1)
+                raise RuntimeError(f"Timed out waiting for {expected}, inspect actor.log")
+
+            def check_actor():
+                link = json.loads(ns(client, "ip", "-j", "link", "show", "floppa77"))[0]
+                assert link["mtu"] == 1280
+                for addr in ("198.19.78.2", "fd42:78::2"):
+                    assert "floppa77" in ns(client, "ip", "route", "get", addr)
+                    ns(client, "ping", "-c", "1", "-W", "3", addr)
+                ns(client, shutil.which("uv"), "run", "--no-project", "--no-config",
+                   "--no-cache", "--python", sys.executable, str(probe))
+                return link["ifindex"]
+
+            first = wait_carrier("H3")
+            original = check_actor()
+            # QUIC can still exchange small responses but full-size probes fail.
+            ns(client, "nft", "add", "table", "ip", "ff_fault")
+            ns(client, "nft", "add", "chain", "ip", "ff_fault", "output",
+               "{ type filter hook output priority 0; policy accept; }")
+            ns(client, "nft", "add", "rule", "ip", "ff_fault", "output",
+               "udp dport 8443 ip length > 1000 drop")
+            recovered = wait_carrier("H2", 65)
+            for key in ("epoch", "assigned_ip", "connected_at"):
+                assert recovered[key] == first[key], key
+            assert check_actor() == original
+            ns(client, "nft", "delete", "table", "ip", "ff_fault")
+            stop(actor)
+            assert actor.returncode == 0 and "STOPPED" in actor_log.read_text()
+            assert "floppa77" not in ns(client, "ip", "link", "show")
+            assert token not in actor_log.read_text()
+            print("PASS: Floppa actor retained TUN across H3 -> H2 and rolled back")
         stop(node_process)
         if node_process.returncode != 0:
             raise RuntimeError(f"node shutdown failed: {node_process.returncode}")
@@ -390,7 +476,7 @@ print("IPv4/IPv6 TCP and UDP echo passed")
         for file in files:
             file.close()
         # Credentials belong only to this disposable fixture.
-        for path in (output / "key.pem", output / "secrets.toml"):
+        for path in (output / "key.pem", output / "secrets.toml", output / "actor.json"):
             path.unlink(missing_ok=True)
         if errors:
             raise RuntimeError(f"cleanup failed: {errors}")

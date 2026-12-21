@@ -22,6 +22,7 @@ pub mod awg;
 pub mod conf;
 #[cfg(feature = "gotatun")]
 pub mod device;
+pub mod foldfin;
 pub mod route;
 pub mod vless;
 

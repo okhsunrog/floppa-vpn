@@ -1,4 +1,4 @@
-//! Isolated WAN acceptance driver; the Python harness owns namespaces and fault injection.
+//! Isolated Foldfin acceptance driver; the Python harness owns namespaces and fault injection.
 use floppa_vpn_core::{
     actor::{
         TunnelActor,
@@ -43,6 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "{}",
                 serde_json::json!({
+                    "carrier":state.stats.foldfin_carrier,
                     "phase": state.phase, "epoch": state.epoch, "outcome_serial": state.outcome_serial,
                     "connected_at": state.connected_at, "assigned_ip": state.assigned_ip,
                     "server_endpoint": state.server_endpoint, "busy": state.busy,

@@ -765,6 +765,7 @@ export default {
     unknownConnectionValue: 'Unknown',
     wireguard: 'WireGuard',
     amneziawg: 'AmneziaWG',
+    foldfin: 'Foldfin',
     vless: 'VLESS',
     server: 'Server',
     errors: {

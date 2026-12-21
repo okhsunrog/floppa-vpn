@@ -816,6 +816,7 @@ impl TunnelActor {
                     self.speed.update(raw.tx_bytes, raw.rx_bytes);
                 Traffic {
                     stats: TrafficStats {
+                        foldfin_carrier: raw.foldfin_carrier,
                         tx_bytes: raw.tx_bytes,
                         rx_bytes: raw.rx_bytes,
                         tx_bytes_per_sec,

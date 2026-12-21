@@ -368,6 +368,9 @@ failures: AttemptFailure[] } |
 /**  An explicit Down reached terminal Down. */
 { outcome: "down" };
 
+/**  The confirmed Foldfin transport for the observed carrier, never inferred from its profile. */
+export type FoldfinCarrier = "H2" | "H3";
+
 export type HttpRequest = {
 	id: string,
 	url: string,
@@ -666,6 +669,8 @@ export type SystemVpnMode =
 "lockdown";
 
 export type TrafficStats = {
+	/**  Absent on older services, on other protocols and while Foldfin is recovering. */
+	foldfin_carrier: FoldfinCarrier | null,
 	tx_bytes: number,
 	rx_bytes: number,
 	tx_bytes_per_sec: number | null,

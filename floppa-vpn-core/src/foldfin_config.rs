@@ -1,4 +1,5 @@
 //! Versioned provisioning with a cached, dual-stack platform network plan.
+use floppa_tunnel_config::foldfin::Tuning;
 use foldfin::{client::ClientConfig, credential::Credential};
 use ipnet::IpNet;
 use ipnetwork::IpNetwork;
@@ -43,6 +44,8 @@ struct Document {
     token: String,
     #[serde(default)]
     transport: TransportPolicy,
+    #[serde(default, skip_serializing_if = "Tuning::is_default")]
+    tuning: Tuning,
     network: NetworkPlan,
     #[serde(default)]
     additional_ca_pem: Option<String>,
@@ -162,6 +165,9 @@ impl FoldfinVpnConfig {
     }
     pub fn transport(&self) -> TransportPolicy {
         self.0.transport
+    }
+    pub fn tuning(&self) -> Tuning {
+        self.0.tuning
     }
     pub fn network_plan(&self) -> &NetworkPlan {
         &self.0.network

@@ -282,6 +282,16 @@ mod tests {
             roundtrip(value).unwrap_or_else(|e| panic!("{what} must survive the wire: {e}"))
         }
 
+        #[test]
+        fn service_stats_without_foldfin_carrier_still_decode() {
+            let stats: TrafficStats = serde_json::from_value(serde_json::json!({
+                "tx_bytes": 1, "rx_bytes": 2,
+                "tx_bytes_per_sec": 3.0, "rx_bytes_per_sec": 4.0
+            }))
+            .unwrap();
+            assert_eq!(stats.foldfin_carrier, None);
+        }
+
         fn params() -> Vec<TunnelParams> {
             vec![
                 TunnelParams::default(),
@@ -383,6 +393,7 @@ mod tests {
             connected.connected_at = Some(1_700_000_000);
             connected.last_packet_received = Some(3);
             connected.stats = TrafficStats {
+                foldfin_carrier: None,
                 tx_bytes: 1,
                 rx_bytes: 2,
                 tx_bytes_per_sec: 1024.5,
@@ -445,9 +456,16 @@ mod tests {
             let mut plain = TunnelState::initial();
             plain.vpn_mode = SystemVpnMode::Off;
 
+            let mut h2 = connected.clone();
+            h2.protocol = Some(Protocol::Foldfin);
+            h2.stats.foldfin_carrier = Some(crate::actor::types::FoldfinCarrier::H2);
+            let mut h3 = h2.clone();
+            h3.stats.foldfin_carrier = Some(crate::actor::types::FoldfinCarrier::H3);
             vec![
                 TunnelState::initial(),
                 connected,
+                h2,
+                h3,
                 connecting,
                 retrying,
                 parked,

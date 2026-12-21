@@ -108,6 +108,7 @@ async fn main() -> Result<()> {
         metrics_exporter_prometheus::PrometheusBuilder::new()
             .with_http_listener(config.metrics)
             .install()?;
+        foldfin::adapters::tun::check_mtu(&config.interface, foldfin::vpn::H3_MTU)?;
         let device = foldfin::adapters::tun::Tun::open(&config.interface)?.into_device();
         let tcp = tokio::net::TcpListener::bind(config.listen).await?;
         let udp = std::net::UdpSocket::bind(tcp.local_addr()?)?;

@@ -18,3 +18,11 @@ dns = ["1.1.1.1", "2606:4700:4700::1111"]
 allow_destinations = []
 # Public CA certificates need no additional_ca_pem.
 # For IPv4-only nodes omit ipv6_pool, ::/0 and IPv6 DNS together.
+
+# Optional. Register only when the API, node and clients understand tuning.
+# Omit this table to keep throughput queues, CUBIC and the original v2 payload.
+# [public.tuning]
+# queue = "adaptive"     # throughput, responsive, fair or adaptive
+# quic_cc = "cubic"      # cubic or experimental bbr
+# upload_mbps = 5        # client pacing target, or ceiling for adaptive
+# download_mbps = 20     # node pacing target, or ceiling for adaptive

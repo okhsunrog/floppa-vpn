@@ -74,9 +74,14 @@ const regionItems = computed(() =>
     value: region.id,
   })),
 )
-const connectedProtocolLabel = computed(() =>
-  vpn.state.protocol ? t(`vpn.${vpn.state.protocol}`) : t('vpn.unknownConnectionValue'),
-)
+const connectedProtocolLabel = computed(() => {
+  const { protocol, stats } = vpn.state
+  if (!protocol) return t('vpn.unknownConnectionValue')
+  const label = t(`vpn.${protocol}`)
+  return protocol === 'foldfin' && stats.foldfin_carrier
+    ? `${label} · ${stats.foldfin_carrier}`
+    : label
+})
 const selectedRegionLabel = computed(() => {
   const region = regionStore.selected
   return region

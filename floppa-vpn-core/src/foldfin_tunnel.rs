@@ -1,9 +1,14 @@
 //! Foldfin engine adapter. Host networking and reconnect policy stay in the actor.
-use crate::{backend::BackendError, foldfin_config::FoldfinVpnConfig};
+use crate::{
+    backend::BackendError,
+    foldfin_config::{FoldfinVpnConfig, TransportPolicy},
+};
 use foldfin::{
+    auto::{Auto, Protocol},
     client::Client,
+    error::Error,
     packet::PacketDevice,
-    session::{Event, Session},
+    session::{Carrier, Event, Session},
 };
 use std::{
     net::SocketAddr,
@@ -16,6 +21,8 @@ pub(crate) struct FoldfinTunnel {
     session: Session,
     config: FoldfinVpnConfig,
     active_endpoint: String,
+    selector: Option<(SocketAddr, Auto)>,
+    active: Option<Protocol>,
     underlay: Arc<dyn crate::underlay::Underlay>,
     started: Instant,
     last_probe: Mutex<Option<Instant>>,
@@ -27,6 +34,13 @@ fn error(error: impl std::fmt::Display) -> BackendError {
 }
 
 fn connection_error(cause: foldfin::error::Error) -> BackendError {
+    if let Error::Io(ref io) = cause
+        && io.kind() == std::io::ErrorKind::PermissionDenied
+    {
+        return BackendError::PermissionDenied {
+            detail: io.to_string(),
+        };
+    }
     let detail = format!("Foldfin: {cause}");
     if cause.permits_transport_fallback() {
         BackendError::EndpointUnavailable { detail }
@@ -48,6 +62,58 @@ fn socket_error(cause: std::io::Error) -> BackendError {
     }
 }
 
+// Socket preparation belongs to this service generation. A local preparation
+// failure must never be treated as a retryable network outage.
+fn preparation(cause: std::io::Error) -> Error {
+    if cause.kind() == std::io::ErrorKind::PermissionDenied {
+        Error::Io(cause)
+    } else {
+        Error::InvalidConfig(format!("socket preparation failed: {cause}"))
+    }
+}
+
+async fn dial(
+    protocol: Protocol,
+    config: &FoldfinVpnConfig,
+    endpoint: SocketAddr,
+    underlay: &dyn crate::underlay::Underlay,
+) -> foldfin::error::Result<Carrier> {
+    let tuning = config.tuning().client();
+    let client = config.client_config()?;
+    match protocol {
+        Protocol::H2 => {
+            let socket = if endpoint.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            underlay.prepare_tcp(&socket).map_err(preparation)?;
+            let tcp = socket.connect(endpoint).await?;
+            Ok(Client::connect_over_with_config(client, tcp, tuning)
+                .await?
+                .into())
+        }
+        Protocol::H3 => {
+            let bind = if endpoint.is_ipv4() {
+                "0.0.0.0:0"
+            } else {
+                "[::]:0"
+            };
+            let socket = std::net::UdpSocket::bind(bind)?;
+            socket.set_nonblocking(true)?;
+            underlay.prepare_udp(&socket).map_err(preparation)?;
+            if let Err(error) = foldfin::h3_transport::tune_udp_socket(&socket) {
+                tracing::debug!(%error, "using OS UDP buffer limits");
+            }
+            Ok(foldfin::h3_client::Client::connect_over_with_config(
+                client, socket, endpoint, tuning,
+            )
+            .await?
+            .into())
+        }
+    }
+}
+
 impl FoldfinTunnel {
     pub(crate) async fn start(
         config: &FoldfinVpnConfig,
@@ -55,91 +121,119 @@ impl FoldfinTunnel {
         device: PacketDevice,
         underlay: Arc<dyn crate::underlay::Underlay>,
     ) -> Result<Self, BackendError> {
-        let mut session = Session::new(config.policy(), device).map_err(error)?;
-        Self::attach(&mut session, config, endpoint, underlay.clone()).await?;
-        Ok(Self {
+        let session = Session::new(config.policy(), device).map_err(error)?;
+        let mut tunnel = Self {
             session,
             config: config.clone(),
             active_endpoint: config.endpoint().to_owned(),
             underlay,
+            selector: None,
+            active: None,
             started: Instant::now(),
             last_probe: Mutex::new(None),
-        })
+        };
+        if let Err(cause) = tunnel.attach(config, endpoint).await {
+            let _ = tunnel.session.stop().await;
+            return Err(cause);
+        }
+        Ok(tunnel)
     }
 
     async fn attach(
-        session: &mut Session,
+        &mut self,
         config: &FoldfinVpnConfig,
         endpoint: SocketAddr,
-        underlay: Arc<dyn crate::underlay::Underlay>,
     ) -> Result<(), BackendError> {
-        use crate::foldfin_config::TransportPolicy;
-        tokio::time::timeout(foldfin::DEADLINE, async {
-            if config.transport() != TransportPolicy::H2Only {
-                // Prepare/protect the UDP socket before Quinn can transmit anything.
-                let bind = if endpoint.is_ipv4() {
-                    "0.0.0.0:0"
-                } else {
-                    "[::]:0"
-                };
-                let socket = std::net::UdpSocket::bind(bind).map_err(error)?;
-                socket.set_nonblocking(true).map_err(error)?;
-                underlay.prepare_udp(&socket).map_err(socket_error)?;
-                let attempt = async {
-                    let client = foldfin::h3_client::Client::connect_over(
-                        config.client_config()?,
-                        socket,
-                        endpoint,
-                    )
-                    .await?;
-                    session.recover(client).await
-                };
-                let budget = if config.transport() == TransportPolicy::Auto {
-                    Duration::from_secs(2)
-                } else {
-                    foldfin::DEADLINE
-                };
-                let result = tokio::time::timeout(budget, attempt)
-                    .await
-                    .unwrap_or(Err(foldfin::error::Error::Timeout("H3 candidate")));
-                match result {
-                    Ok(()) => return Ok(()),
-                    Err(cause)
-                        if config.transport() == TransportPolicy::Auto
-                            && cause.permits_transport_fallback() =>
-                    {
-                        session.underlay_changed().await;
+        let underlay = self.underlay.as_ref();
+        let session = &mut self.session;
+        let active = tokio::time::timeout(foldfin::DEADLINE, async {
+            match config.transport() {
+                TransportPolicy::H2Only | TransportPolicy::H3Only => {
+                    let protocol = if config.transport() == TransportPolicy::H2Only {
+                        Protocol::H2
+                    } else {
+                        Protocol::H3
+                    };
+                    let carrier = dial(protocol, config, endpoint, underlay).await?;
+                    session.recover(carrier).await?;
+                    Ok(protocol)
+                }
+                TransportPolicy::Auto => {
+                    let cold = self
+                        .selector
+                        .as_ref()
+                        .is_none_or(|(addr, _)| *addr != endpoint);
+                    // Floppa's cold-start contract forbids a TCP dial after a
+                    // QUIC certificate or protection failure. Establish QUIC
+                    // first, then let Foldfin compare the two carrier probes.
+                    let mut initial = None;
+                    if cold {
+                        let udp = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            dial(Protocol::H3, config, endpoint, underlay),
+                        )
+                        .await
+                        .unwrap_or(Err(Error::Timeout("QUIC handshake")));
+                        initial = Some(match udp {
+                            Err(cause) if !cause.permits_transport_fallback() => return Err(cause),
+                            other => other,
+                        });
+                        self.selector = Some((endpoint, Auto::default()));
                     }
-                    Err(cause) => return Err(connection_error(cause)),
+                    let (_, selector) = self
+                        .selector
+                        .as_mut()
+                        .expect("selector initialized for endpoint");
+                    selector
+                        .attach(session, |kind| {
+                            let prepared = if kind == Protocol::H3 {
+                                initial.take()
+                            } else {
+                                None
+                            };
+                            async move {
+                                if let Some(result) = prepared {
+                                    result
+                                } else {
+                                    dial(kind, config, endpoint, underlay).await
+                                }
+                            }
+                        })
+                        .await
                 }
             }
-            let client = Self::dial(config, endpoint, underlay.clone()).await?;
-            session.recover(client).await.map_err(connection_error)
         })
         .await
         .map_err(timeout_error)?
+        .map_err(connection_error)?;
+        self.active = Some(active);
+        tracing::info!(carrier = ?active, queue = ?config.tuning().queue, "Foldfin carrier attached");
+        Ok(())
     }
 
-    async fn dial(
-        config: &FoldfinVpnConfig,
-        endpoint: SocketAddr,
-        underlay: Arc<dyn crate::underlay::Underlay>,
-    ) -> Result<Client, BackendError> {
-        let socket = if endpoint.is_ipv4() {
-            TcpSocket::new_v4()
+    pub(crate) fn transport(&self) -> Option<Protocol> {
+        self.active
+            .filter(|_| matches!(self.session.snapshot(), Event::Running))
+    }
+
+    /// The actor already observed carrier loss before requesting this attempt.
+    /// Let the engine classify and join the failed session, retaining the TUN
+    /// and the per-endpoint cooldown. A host network change clears that history.
+    pub(crate) async fn recover(&mut self) -> Result<(), BackendError> {
+        if matches!(self.session.snapshot(), Event::CarrierLost { .. })
+            && let (Some((_, selector)), Some(kind)) = (&mut self.selector, self.active.take())
+        {
+            *self.last_probe.lock().unwrap() = None;
+            selector
+                .watch(&mut self.session, kind)
+                .await
+                .map_err(connection_error)?;
         } else {
-            TcpSocket::new_v6()
+            self.session.underlay_changed().await;
+            self.active = None;
+            *self.last_probe.lock().unwrap() = None;
         }
-        .map_err(error)?;
-        underlay.prepare_tcp(&socket).map_err(socket_error)?;
-        let tcp = tokio::time::timeout(foldfin::DEADLINE, socket.connect(endpoint))
-            .await
-            .map_err(timeout_error)?
-            .map_err(|e| connection_error(e.into()))?;
-        let client = Client::connect_over(config.client_config().map_err(connection_error)?, tcp)
-            .await
-            .map_err(connection_error)?;
-        Ok(client)
+        self.reattach().await
     }
 
     pub(crate) fn service_generation(&self) -> Option<u64> {
@@ -148,11 +242,16 @@ impl FoldfinTunnel {
 
     pub(crate) async fn network_changed(&mut self) -> Result<(), BackendError> {
         self.invalidate_carrier().await;
+        self.reattach().await
+    }
+
+    async fn reattach(&mut self) -> Result<(), BackendError> {
         let resolver = floppa_net::resolver();
         let mut last = BackendError::EndpointUnavailable {
             detail: "no usable Foldfin endpoint".into(),
         };
-        for config in self.config.endpoint_candidates() {
+        let provisioned = self.config.clone();
+        for config in provisioned.endpoint_candidates() {
             let (host, port) = floppa_net::split_endpoint(config.endpoint()).map_err(error)?;
             let identity =
                 crate::state::ProtocolConfig::Foldfin(config.clone()).endpoint_cache_identity();
@@ -175,13 +274,10 @@ impl FoldfinTunnel {
             };
             for ip in addresses {
                 let endpoint = SocketAddr::new(ip, port);
-                let result =
-                    match Self::attach(&mut self.session, &config, endpoint, self.underlay.clone())
-                        .await
-                    {
-                        Ok(()) => self.probe().await,
-                        Err(cause) => Err(cause),
-                    };
+                let result = match self.attach(&config, endpoint).await {
+                    Ok(()) => self.probe().await,
+                    Err(cause) => Err(cause),
+                };
                 match result {
                     Ok(()) => {
                         self.active_endpoint = config.endpoint().to_owned();
@@ -193,6 +289,7 @@ impl FoldfinTunnel {
                     Err(cause) => {
                         // Drain the failed candidate before another may own the same device.
                         self.session.underlay_changed().await;
+                        self.active = None;
                         if !matches!(cause, BackendError::EndpointUnavailable { .. }) {
                             return Err(cause);
                         }
@@ -219,6 +316,8 @@ impl FoldfinTunnel {
     }
 
     pub(crate) async fn invalidate_carrier(&mut self) {
+        self.selector = None;
+        self.active = None;
         self.session.underlay_changed().await;
         *self.last_probe.lock().unwrap() = None;
     }
@@ -261,10 +360,14 @@ impl FoldfinTunnel {
         })
         .await
         .map_err(timeout_error)??;
-        self.session
-            .probe_carrier()
-            .await
-            .map_err(connection_error)?;
+        // Revocation or carrier loss must preempt an in-flight datagram
+        // probe. Otherwise a lost peer can keep the manager read lock until
+        // the full retry deadline and delay the actor's recovery.
+        tokio::select! {
+            biased;
+            _ = state.changed() => return Err(error("session changed during probe")),
+            result = self.session.probe_carrier() => result.map_err(connection_error)?,
+        }
         *self.last_probe.lock().unwrap() = Some(Instant::now());
         Ok(())
     }

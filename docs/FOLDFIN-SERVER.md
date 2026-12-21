@@ -72,6 +72,29 @@ Each device has a separate token bucket in each direction, using the plan Mbps l
 with a 64 KiB burst. This is per-device bandwidth, not aggregate account accounting.
 There is no traffic-quota accounting feature added by this change.
 
+## Transport settings
+
+Omit `[public.tuning]` for throughput queues and CUBIC. The API omits the default
+settings from the v2 document so existing clients can keep using it. Older clients
+reject unknown fields. Upgrade the API, node and clients before registering a
+non-default configuration. The settings are part of the public node metadata,
+which is immutable while device allocations exist, including revoked rows.
+
+To enable adaptive pacing in both directions, add this table to the node config
+before registration.
+
+```toml
+[public.tuning]
+queue = "adaptive"
+```
+
+Other queue policies are `throughput`, `responsive` and `fair`. The optional
+`upload_mbps` (client) and `download_mbps` (node) accept positive integers.
+These specify pacing targets, or upper bounds for adaptive pacing. Subscription
+limits still apply independently. `quic_cc` accepts `cubic` or experimental `bbr`
+and affects H3 only. The node exports current and peak queued bytes and counts
+drops due to full queues or the shared memory budget.
+
 ## Deployment
 
 Build `cargo build --release -p floppa-foldfin --features node`, or
@@ -150,6 +173,16 @@ socket URL with `--database-url`, built node/client paths and a new artifact dir
 with `--output`. It creates no host veth, changes no host routes and makes no WAN requests.
 Only namespace forwarding sysctls are changed. Fixture DB rows are intentionally left
 in the disposable DB for inspection; drop that DB afterward.
+
+For a Linux actor recovery test, also pass `--actor-binary` pointing to the
+`floppa-vpn-core` example `foldfin_recovery`. Put `floppa-network-helper` next
+to that executable and build it with a `FLOPPA_HELPER_PATH` that includes
+`ip` and `nft`. The host directories `/run/floppa-vpn` and `/var/lib/floppa-vpn`
+must exist as mount points for private test directories inside a mount namespace.
+The driver imports a synthetic v2 document, connects with adaptive queues,
+drops large UDP datagrams on the client path and waits for H2. It checks the
+reported carrier, TUN index, address, connection time, dual-stack traffic and
+teardown. Account login and system DNS changes are outside this test.
 
 Server rollout still needs a prepared deployment TUN/firewall, ACME integration and
 physical-interface Singapore acceptance in the isolated namespace harness. Existing

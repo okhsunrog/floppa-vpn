@@ -4,7 +4,7 @@ use super::backend::BackendError;
 #[cfg(not(target_os = "android"))]
 use super::platform::TunParams;
 use super::protocol::Protocol;
-use crate::actor::types::RawStats;
+use crate::actor::types::{FoldfinCarrier, RawStats};
 use floppa_tunnel_config::{TunnelConfig, device};
 use gotatun::device::{Device, DeviceBuilder};
 use gotatun::tun::tun_async_device::TunDevice;
@@ -399,13 +399,21 @@ impl ActiveTunnel {
     async fn get_stats(&self) -> Option<RawStats> {
         match self {
             Self::WireGuard(t) => t.get_stats().await.ok(),
-            Self::Foldfin(t) => Some(RawStats {
-                tx_bytes: t.stats().tx_bytes,
-                rx_bytes: t.stats().rx_bytes,
-            }),
+            Self::Foldfin(t) => {
+                let stats = t.stats();
+                Some(RawStats {
+                    foldfin_carrier: t.transport().map(|carrier| match carrier {
+                        foldfin::auto::Protocol::H2 => FoldfinCarrier::H2,
+                        foldfin::auto::Protocol::H3 => FoldfinCarrier::H3,
+                    }),
+                    tx_bytes: stats.tx_bytes,
+                    rx_bytes: stats.rx_bytes,
+                })
+            }
             Self::Vless(t) => {
                 let stats = t.get_stats();
                 Some(RawStats {
+                    foldfin_carrier: None,
                     tx_bytes: stats.tx_bytes,
                     rx_bytes: stats.rx_bytes,
                 })
@@ -827,7 +835,7 @@ impl TunnelManager {
     /// the candidate owned by the session for the next recovery or stop to clean up.
     pub async fn recover_carrier(&self) -> Result<(), BackendError> {
         match self.tunnel.write().await.as_mut() {
-            Some((ActiveTunnel::Foldfin(tunnel), _)) => tunnel.network_changed().await,
+            Some((ActiveTunnel::Foldfin(tunnel), _)) => tunnel.recover().await,
             _ => Err(BackendError::Unsupported),
         }
     }

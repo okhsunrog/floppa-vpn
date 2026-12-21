@@ -279,3 +279,25 @@ async fn plan_access_defaults_closed_and_revokes_existing_credentials(pool: DbPo
     let fresh = foldfin::issue(&pool, user, session, false).await.unwrap();
     assert_ne!(fresh.config["token"], issued.config["token"]);
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn tuning_round_trips_through_issuance_and_refresh(pool: DbPool) {
+    let (user, _) = seed(&pool, 1).await;
+    let mut node = config();
+    assert!(node.document(2, 1, "dummy", &[]).get("tuning").is_none());
+    let tuning = serde_json::json!({"queue":"adaptive","quic_cc":"cubic","upload_mbps":5,"download_mbps":20});
+    node.tuning = serde_json::from_value(tuning.clone()).unwrap();
+    foldfin::register_node(&pool, "singapore", &node)
+        .await
+        .unwrap();
+    let (_, session) = device(&pool, user, "tuned").await;
+    let session = session.parse().unwrap();
+    let issued = foldfin::issue(&pool, user, session, false).await.unwrap();
+    assert_eq!(issued.config["tuning"], tuning);
+    let refreshed =
+        foldfin::issue_with_token(&pool, user, session, false, issued.config["token"].as_str())
+            .await
+            .unwrap();
+    assert_eq!(refreshed.config, issued.config);
+    assert_eq!(refreshed.revision, issued.revision);
+}
