@@ -89,7 +89,10 @@ let
         description = "Floppa VPN desktop client";
         mainProgram = "floppa-client";
         license = lib.licenses.gpl3Plus;
-        platforms = [ "x86_64-linux" ];
+        platforms = [
+          "x86_64-linux"
+          "aarch64-linux"
+        ];
       };
     }
   );
