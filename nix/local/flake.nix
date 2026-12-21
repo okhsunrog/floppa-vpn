@@ -76,9 +76,15 @@
           unwrapped = binary "gui" guiInputs "";
         };
       };
-      nixosModules.default = import ./module.nix {
-        inherit self;
-        tmpfiles = ./cli/lib/tmpfiles.d/floppa-vpn.conf;
+      nixosModules.default = {
+        # Carry exactly the staged input with this generation, including on rollback.
+        environment.etc."floppa-local".source = self.outPath;
+        imports = [
+          (import ./module.nix {
+            inherit self;
+            tmpfiles = ./cli/lib/tmpfiles.d/floppa-vpn.conf;
+          })
+        ];
       };
     };
 }

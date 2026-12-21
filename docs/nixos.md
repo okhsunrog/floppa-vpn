@@ -78,10 +78,12 @@ flake under `target/local-update` contains only the binaries, their resources
 and packaging files. Its `cli` and `gui` output links live beside the flake.
 Keep this directory and Cargo's build directories between updates.
 
-Activation runs `framework-rebuild switch` with a one-time override of the
-`floppa-vpn` input. Review pending system configuration changes first because
-the switch applies them too. Run plain `framework-rebuild switch` to return
-to the pinned packages, or select the previous generation at boot.
+Activation runs `framework-rebuild switch` with the staged Floppa input.
+Review pending system configuration changes first because the switch applies
+them too. The Framework rebuild script reuses the immutable copy saved in the
+installed generation at `etc/floppa-local`. Editing or deleting the checkout
+cannot change that copy. Run `framework-rebuild switch --pinned-floppa` to
+return to the repository pin, or select a previous generation at boot.
 
 ## Reproducible builds
 

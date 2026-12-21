@@ -94,8 +94,9 @@ package gui "$shared $(digest "$stage/gui")"
 if [[ $action == build ]]; then exit 0; fi
 
 # framework-rebuild handles the active desktop, module signing and system generations.
-if [[ $(readlink -f /run/current-system/sw/bin/floppa) == "$(readlink -f "$base/cli/bin/floppa")" &&
-      $(readlink -f /run/current-system/sw/bin/floppa-client) == "$(readlink -f "$base/gui/bin/floppa-client")" ]]; then
+if [[ -d /run/current-system/etc/floppa-local &&
+      $(readlink -f /run/current-system/sw/bin/floppa) == "$(readlink -f "$base/cli/bin/floppa")" &&
+      $(readlink -f /run/current-system/sw/bin/floppa-client) == "$(readlink -f "$base/gui/bin/floppa-client")" ]] && diff -qr "$stage" /run/current-system/etc/floppa-local >/dev/null; then
     echo 'These packages are already active.'
     exit 0
 fi
