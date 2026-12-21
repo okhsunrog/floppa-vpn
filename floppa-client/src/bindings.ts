@@ -183,6 +183,30 @@ export const commands = {
 	 *  authority reaches — see `VpnRpc::set_resume_on_boot`.
 	 */
 	setResumeOnBoot: (enabled: boolean) => typedError<null, string>(__TAURI_INVOKE("set_resume_on_boot", { enabled })),
+	/**
+	 *  How the window is framed: the saved choice, what the window has now, and whether a restart is
+	 *  needed for the two to agree.
+	 *
+	 *  `None` where there is no frame to choose (Android); the UI hides the control.
+	 */
+	getWindowDecorations: () => __TAURI_INVOKE<{
+	/**  The saved choice: what the next launch creates the window with. */
+	mode: WindowDecorationMode,
+	/**
+	 *  What the window on screen has now. The header's drag region and close button follow this
+	 *  one, not `mode`: a window that kept its native frame needs neither.
+	 */
+	active: WindowDecorationMode,
+	/**  The saved choice is not what the window has, and only a restart will change that. */
+	restart_required: boolean,
+} | null>("get_window_decorations"),
+	/**
+	 *  Save how the window is framed, and apply it now where the platform can.
+	 *
+	 *  On Wayland a live window keeps the frame it was created with; the choice is saved for the next
+	 *  launch and the answer says a restart is required. Everywhere else it applies at once.
+	 */
+	setWindowDecorationMode: (mode: WindowDecorationMode) => typedError<WindowDecorations, string>(__TAURI_INVOKE("set_window_decoration_mode", { mode })),
 };
 
 /** Events */
@@ -815,6 +839,29 @@ export type WebviewLevel = "trace" | "debug" | "info" | "warn" | "error";
  *  prevented and the question asked here. See `crate::tray`.
  */
 export type WindowCloseRequested = null;
+
+/**  How the main window is framed. */
+export type WindowDecorationMode =
+/**  The desktop draws the title bar and the window buttons. */
+"native" |
+/**
+ *  No frame: the app's header is the top of the window, and moving and closing it are the
+ *  header's and the tray's job.
+ */
+"borderless";
+
+/**  What the UI is told about the window frame. */
+export type WindowDecorations = {
+	/**  The saved choice: what the next launch creates the window with. */
+	mode: WindowDecorationMode,
+	/**
+	 *  What the window on screen has now. The header's drag region and close button follow this
+	 *  one, not `mode`: a window that kept its native frame needs neither.
+	 */
+	active: WindowDecorationMode,
+	/**  The saved choice is not what the window has, and only a restart will change that. */
+	restart_required: boolean,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

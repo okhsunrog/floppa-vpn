@@ -82,6 +82,9 @@ tauri-plugin-fs = "2"
 # Already linked through tauri-plugin-opener and the tray itself; no new runtime.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
+# Telling a Wayland window from an X11 one by its native handle (src/decorations.rs): only an X11
+# window can lose or regain its frame while open. Already linked through tauri.
+raw-window-handle = "0.6"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
@@ -93,6 +96,7 @@ codegen-units = 1
 
 [dev-dependencies]
 specta-serde = "0.0.12"
+tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [patch.crates-io]

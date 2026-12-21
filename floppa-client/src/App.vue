@@ -7,6 +7,7 @@ import { getMeQueryKey } from 'floppa-web-shared/client/@pinia/colada.gen'
 import { useI18n } from 'vue-i18n'
 import { useUpdateStore } from './stores/updateStore'
 import { useVpnStore } from './stores/vpnStore'
+import { useWindowStore } from './stores/windowStore'
 import { commands } from './bindings'
 import ChangelogModal from './components/ChangelogModal.vue'
 import WindowClosePrompt from './components/WindowClosePrompt.vue'
@@ -23,6 +24,14 @@ const invalidate = useInvalidateQueries()
 // The tray, and with it the desktop's answer to "closing the window should not end the VPN".
 // At app scope because a tray click has to work with no window on screen at all.
 useTray()
+
+// The window's frame. With none (the user chose borderless, `src-tauri/src/decorations.rs`), the
+// header stands in for it: it becomes the drag region and carries a close button. A close button
+// rather than a ported set of desktop-styled controls: closing is the one thing a frameless window
+// cannot otherwise do with a mouse on a desktop with no tray, and it goes through the same close
+// prompt as the desktop's own button. Maximising is a double click on the header.
+const windowStore = useWindowStore()
+void windowStore.load()
 
 // Sync status bar icon color with app theme on Android
 watch(
@@ -77,7 +86,19 @@ async function openDownload(url: string) {
     :extra-nav-items="[
       { label: t('nav.settings'), icon: 'i-lucide-sliders-horizontal', to: '/settings' },
     ]"
+    :window-drag-region="windowStore.borderless"
   >
+    <template v-if="windowStore.borderless" #window-controls>
+      <UButton
+        icon="i-lucide-x"
+        :aria-label="t('close.closeWindow')"
+        color="neutral"
+        variant="ghost"
+        size="lg"
+        @click="windowStore.close()"
+      />
+    </template>
+
     <!-- Voluntary update banner -->
     <div
       v-if="updateStore.updateInfo && !updateStore.dismissed && !updateStore.forceUpdate"

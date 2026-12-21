@@ -1,9 +1,10 @@
-//! The window and its tray.
+//! The window, its frame and its tray.
 //!
-//! Platform-free, unlike the two modules beside it: the cfg is one level down, in [`crate::tray`],
-//! which answers all three with nothing on Android. So there is one copy of each signature here
+//! Platform-free, unlike the two modules beside it: the cfg is one level down, in [`crate::tray`]
+//! and [`crate::decorations`], which answer with nothing on Android. So there is one copy of each signature here
 //! rather than a matching pair, and the bindings look the same on every platform either way.
 
+use crate::decorations::{self, WindowDecorationMode, WindowDecorations};
 use crate::tray::{self, TrayView};
 use crate::vpn::owner::TunnelOwner;
 use tauri::AppHandle;
@@ -35,6 +36,29 @@ pub fn hide_to_tray(app: AppHandle) {
 #[specta::specta]
 pub fn quit_app(app: AppHandle) {
     tray::quit(&app);
+}
+
+/// How the window is framed: the saved choice, what the window has now, and whether a restart is
+/// needed for the two to agree.
+///
+/// `None` where there is no frame to choose (Android); the UI hides the control.
+#[tauri::command]
+#[specta::specta]
+pub fn get_window_decorations(app: AppHandle) -> Option<WindowDecorations> {
+    decorations::current(&app)
+}
+
+/// Save how the window is framed, and apply it now where the platform can.
+///
+/// On Wayland a live window keeps the frame it was created with; the choice is saved for the next
+/// launch and the answer says a restart is required. Everywhere else it applies at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_window_decoration_mode(
+    app: AppHandle,
+    mode: WindowDecorationMode,
+) -> Result<WindowDecorations, String> {
+    decorations::set_mode(&app, mode)
 }
 
 /// Whether this machine reconnects its tunnel on boot.

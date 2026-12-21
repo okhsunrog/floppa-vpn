@@ -137,7 +137,7 @@ that died while the phone was in a pocket, and a swipe-close left the tunnel run
 
 **Key files.** `floppa-client/src-tauri/src/` is only the app's shell; every path below that starts with `vpn/` is reached through `crate::vpn`, which is `pub use floppa_vpn_core::*` plus the Tauri-only modules — so the file itself lives in **`floppa-vpn-core/src/`**. Same for `crate::provision`, which is `pub use floppa_provision::*` plus the webview's `SyncOutcome`.
 
-In `floppa-client/src-tauri/src/` for real: `lib.rs`, `tray.rs`, `vpn/commands/`, `vpn/events.rs`, `vpn/process.rs`, `vpn/host/service.rs`, `vpn/jni_entry.rs`, `provision/mod.rs`.
+In `floppa-client/src-tauri/src/` for real: `lib.rs`, `tray.rs`, `decorations.rs` (the desktop window's frame — native or borderless — read from `gui-settings.json` in the app config dir before the main window is created in `setup`; applied live except on Wayland, where it waits for the next launch), `vpn/commands/`, `vpn/events.rs`, `vpn/process.rs`, `vpn/host/service.rs`, `vpn/jni_entry.rs`, `provision/mod.rs`.
 - `vpn/commands/` — Tauri commands: `vpn.rs` (actor wrappers), `logs.rs` (log config + captures), and `android.rs` / `desktop.rs` — one is compiled, both define the same command names, so `lib.rs` and `bindings.ts` are platform-free
 - `vpn/backend/` — `VpnBackend` trait (`mod.rs`), `in_process.rs` (desktop), `android_service.rs`
 - `vpn/platform/` — `Platform` trait (`mod.rs`: routes, DNS, TUN, `default_gateway(family) -> Gateway(IpAddr)`), `linux.rs`, `windows.rs`, `android.rs`

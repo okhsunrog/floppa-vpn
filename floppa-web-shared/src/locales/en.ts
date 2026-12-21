@@ -45,6 +45,7 @@ export default {
     minimize: 'Minimize to tray',
     quitConnected: 'Disconnect and quit',
     quitIdle: 'Quit',
+    closeWindow: 'Close window',
   },
   common: {
     cancel: 'Cancel',
@@ -602,6 +603,16 @@ export default {
     closeTray: 'Keep running in the tray',
     closeQuit: 'Disconnect and quit',
     closeQuitServiceHolds: 'Quit the app (the VPN keeps running)',
+    windowFrame: 'Window frame',
+    windowFrameDescription:
+      'Whether the desktop draws a title bar around the window. Without one, drag the window by the app header and close it with the button there or from the tray.',
+    windowFrameNative: 'System title bar',
+    windowFrameNativeHint: 'Drawn by the desktop, like other windows.',
+    windowFrameBorderless: 'No title bar',
+    windowFrameBorderlessHint:
+      'The app header is the top of the window. For shells that otherwise show an empty title bar, such as Phosh on a phone.',
+    windowFrameRestart: 'Saved. It takes effect the next time the app starts.',
+    windowFrameSaveFailed: 'Could not save the window frame setting',
     tunnelService: 'Tunnel service',
     connectOnBoot: 'Connect on boot',
     connectOnBootDetail:

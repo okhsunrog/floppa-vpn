@@ -44,6 +44,7 @@ export default {
     minimize: 'Свернуть в трей',
     quitConnected: 'Отключить и выйти',
     quitIdle: 'Выйти',
+    closeWindow: 'Закрыть окно',
   },
   common: {
     cancel: 'Отмена',
@@ -604,6 +605,16 @@ export default {
     closeTray: 'Оставлять работать в трее',
     closeQuit: 'Отключать VPN и выходить',
     closeQuitServiceHolds: 'Выходить из приложения (VPN продолжит работать)',
+    windowFrame: 'Рамка окна',
+    windowFrameDescription:
+      'Рисует ли рабочий стол заголовок вокруг окна. Без него окно перетаскивают за шапку приложения, а закрывают кнопкой в ней или через трей.',
+    windowFrameNative: 'Системный заголовок',
+    windowFrameNativeHint: 'Его рисует рабочий стол, как у других окон.',
+    windowFrameBorderless: 'Без заголовка',
+    windowFrameBorderlessHint:
+      'Верх окна — шапка приложения. Для оболочек, которые иначе показывают пустой заголовок, например Phosh на телефоне.',
+    windowFrameRestart: 'Сохранено. Изменение вступит в силу при следующем запуске приложения.',
+    windowFrameSaveFailed: 'Не удалось сохранить настройку рамки окна',
     tunnelService: 'Служба туннеля',
     connectOnBoot: 'Подключать при загрузке',
     connectOnBootDetail:

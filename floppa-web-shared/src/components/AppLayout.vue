@@ -16,9 +16,17 @@ import { useLocaleSwitch } from '../composables/localeSwitch'
 const props = withDefaults(
   defineProps<{
     extraNavItems?: { label: string; icon: string; to: string }[]
+    /**
+     * The header stands in for a window frame the app drew without (the desktop client's
+     * borderless mode): it is shown even before login, and dragging it moves the window. Only
+     * meaningful inside Tauri, whose drag script reads `data-tauri-drag-region`; in a browser the
+     * attribute does nothing. Pair with the `window-controls` slot for a close button.
+     */
+    windowDragRegion?: boolean
   }>(),
   {
     extraNavItems: () => [],
+    windowDragRegion: false,
   },
 )
 
@@ -153,14 +161,19 @@ const navItems = computed(() => {
 <template>
   <UApp>
     <header
-      v-if="auth.isAuthenticated"
+      v-if="auth.isAuthenticated || windowDragRegion"
       class="sticky z-40 border-b border-[var(--ui-border)] bg-[var(--ui-bg)]"
       :style="{ top: 'var(--safe-area-inset-top, 0px)' }"
     >
-      <div class="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
+      <!-- `deep`: a press anywhere in the bar drags, except on its buttons and links. -->
+      <div
+        class="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between"
+        :data-tauri-drag-region="windowDragRegion ? 'deep' : undefined"
+      >
         <div class="flex items-center gap-2 md:gap-4">
           <!-- Mobile hamburger -->
           <UButton
+            v-if="auth.isAuthenticated"
             class="xl:hidden"
             icon="i-lucide-menu"
             :aria-label="t('nav.openMenu')"
@@ -175,26 +188,31 @@ const navItems = computed(() => {
             <UNavigationMenu :items="navItems" />
           </nav>
         </div>
-        <div class="hidden xl:flex items-center gap-2">
-          <UAvatar :src="auth.avatarUrl" :alt="navLabel" icon="i-lucide-user" size="xs" />
-          <span class="text-sm text-[var(--ui-text-muted)] max-w-36 truncate">{{ navLabel }}</span>
-          <ColorModeButton />
-          <UButton
-            :label="toggleLabel"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            @click="toggleLocale"
-          />
-          <UButton
-            v-if="!isMiniApp"
-            icon="i-lucide-log-out"
-            :label="t('nav.logout')"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            @click="logout"
-          />
+        <div class="flex items-center gap-2">
+          <div v-if="auth.isAuthenticated" class="hidden xl:flex items-center gap-2">
+            <UAvatar :src="auth.avatarUrl" :alt="navLabel" icon="i-lucide-user" size="xs" />
+            <span class="text-sm text-[var(--ui-text-muted)] max-w-36 truncate">{{
+              navLabel
+            }}</span>
+            <ColorModeButton />
+            <UButton
+              :label="toggleLabel"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              @click="toggleLocale"
+            />
+            <UButton
+              v-if="!isMiniApp"
+              icon="i-lucide-log-out"
+              :label="t('nav.logout')"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              @click="logout"
+            />
+          </div>
+          <slot name="window-controls" />
         </div>
       </div>
     </header>

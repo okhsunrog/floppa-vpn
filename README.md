@@ -168,6 +168,15 @@ modes by probing that socket once at startup. The single-process mode above stay
 it is what a native package or a local build, Windows and macOS use. See
 [`docs/DESKTOP-TUNNEL-SERVICE.md`](docs/DESKTOP-TUNNEL-SERVICE.md).
 
+The desktop window is created with its saved frame, chosen under Settings → Window frame: the
+system title bar (the default) or none, for shells such as Phosh that would otherwise draw an empty
+GTK title bar. The choice lives in `gui-settings.json` in the app's config directory, because it is
+needed before the webview exists. On Wayland a window cannot gain or lose its frame while open, so a
+change there is saved for the next launch and the app says so; X11, Windows and macOS apply it at
+once. The backend is read from the window's native handle, not from session variables. Without a
+frame, the app header moves the window (double-click maximises) and carries a close button that
+goes through the same close prompt as the system one; the tray keeps working as before.
+
 ### Android
 
 The published APK includes both ARM32 (`armeabi-v7a`) and ARM64 (`arm64-v8a`) libraries and requires Android 7.0 or newer (API 24). Build it locally with `just build-android`.

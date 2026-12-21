@@ -3,6 +3,7 @@
 pub mod logging {
     pub use floppa_vpn_core::logging::*;
 }
+pub mod decorations;
 mod network;
 pub mod provision;
 pub mod tray;
@@ -70,6 +71,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             vpn::commands::get_tunnel_owner,
             vpn::commands::get_resume_on_boot,
             vpn::commands::set_resume_on_boot,
+            vpn::commands::get_window_decorations,
+            vpn::commands::set_window_decoration_mode,
         ])
         .events(tauri_specta::collect_events![
             vpn::events::TunnelStateChanged,
@@ -224,6 +227,14 @@ pub fn run() {
         );
     }
 
+    // On desktop the main window is created in `setup` rather than by Tauri, so that it can be
+    // created with the frame the user saved (src/decorations.rs). Its declaration stays in the
+    // config; Android creates it exactly as before.
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(desktop)]
+    let main_window = decorations::take_main_window(&mut context);
+
     let app = builder
         .setup(move |#[allow(unused_variables)] app| {
             // Register the event registry. Not optional: emitting without it panics with
@@ -239,6 +250,14 @@ pub fn run() {
                 .join("logs");
             logging::init_tracing(&log_dir, logging::LogProcess::Ui);
             info!("Logging initialized.");
+
+            // Before the tray, which watches this window's close button, and before anything
+            // slow: a window that appears late looks like an app that did not start.
+            #[cfg(desktop)]
+            match &main_window {
+                Some(config) => decorations::create_main_window(app, config)?,
+                None => warn!("the config declares no main window"),
+            }
 
             // Standalone GUI/CLI share the desktop scope. No legacy data is imported.
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -384,7 +403,7 @@ pub fn run() {
 
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(

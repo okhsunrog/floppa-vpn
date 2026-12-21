@@ -9,6 +9,7 @@ import SplitTunnelingCard from '../components/settings/SplitTunnelingCard.vue'
 import DiagnosticsCard from '../components/settings/DiagnosticsCard.vue'
 import AboutCard from '../components/settings/AboutCard.vue'
 import WindowCloseCard from '../components/settings/WindowCloseCard.vue'
+import WindowFrameCard from '../components/settings/WindowFrameCard.vue'
 import TunnelServiceCard from '../components/settings/TunnelServiceCard.vue'
 import RouteExclusionsCard from '../components/settings/RouteExclusionsCard.vue'
 import LocalNetworkCard from '../components/settings/LocalNetworkCard.vue'
@@ -76,6 +77,7 @@ function openProtocolModal() {
     <template v-else>
       <TunnelServiceCard />
       <WindowCloseCard />
+      <WindowFrameCard />
     </template>
 
     <DiagnosticsCard />

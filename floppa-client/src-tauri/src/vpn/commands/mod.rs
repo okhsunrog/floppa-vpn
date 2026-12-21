@@ -3,7 +3,7 @@
 //! - `vpn` — the tunnel: thin wrappers over the actor.
 //! - `logs` — log configuration and diagnostic captures.
 //! - `provision` — the server session, and the peers it provisions for this device.
-//! - `window` — the desktop window and its tray icon.
+//! - `window` — the desktop window, its frame and its tray icon.
 //! - `android` / `desktop` — everything whose implementation depends on the platform: device
 //!   identity, the split-tunneling app list, Android permission prompts, insets, the status bar,
 //!   and where an exported archive is saved. Exactly one of the two is compiled, and both define
