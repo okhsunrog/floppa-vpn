@@ -3,7 +3,7 @@
   pkgs,
   craneLib,
   pkg-config,
-  openssl,
+  runtime,
   src,
   manifestSrc,
   resourceSrc,
@@ -14,6 +14,7 @@ let
     inherit
       lib
       pkgs
+      runtime
       resourceSrc
       craneLib
       version
@@ -29,7 +30,7 @@ let
       cargoLock = "${manifestSrc}/Cargo.lock";
     };
     nativeBuildInputs = [ pkg-config ];
-    buildInputs = [ openssl ];
+    buildInputs = [ runtime.openssl ];
   };
   cargoArtifacts = import ./dependencies.nix {
     inherit

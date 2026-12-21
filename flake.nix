@@ -100,19 +100,30 @@
         gui = self.lib.mkClient { inherit pkgs; };
         bun2nix = bun2nix.packages.${system}.default;
       };
-      lib.mkCli = { pkgs }: pkgs.callPackage ./nix/cli.nix (mkPackages pkgs "cli");
+      # runtime: the package set whose libraries and tools the result uses on the device. It
+      # differs from pkgs only for a cross build (pkgs = pkgsCross.*, runtime = the target's
+      # native set), so the compiler runs on the build machine while the libraries are the
+      # target's own, cached store paths.
+      lib.mkCli =
+        {
+          pkgs,
+          runtime ? pkgs,
+        }:
+        pkgs.callPackage ./nix/cli.nix ((mkPackages pkgs "cli") // { inherit runtime; });
       lib.mkClient =
         # apiUrl overrides the production server for another deployment.
         {
           pkgs,
+          runtime ? pkgs,
           apiUrl ? null,
         }:
         pkgs.callPackage ./nix/client.nix (
           (mkPackages pkgs "gui")
           // {
-            inherit apiUrl;
+            inherit apiUrl runtime;
             frontendSrc = sources.frontend;
-            bun2nix = bun2nix.packages.${pkgs.stdenv.hostPlatform.system}.default;
+            # The frontend is built on the build machine; its output does not depend on the target.
+            bun2nix = bun2nix.packages.${pkgs.stdenv.buildPlatform.system}.default;
           }
         );
       checks.${system} = {

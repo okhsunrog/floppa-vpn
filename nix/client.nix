@@ -3,9 +3,7 @@
   pkgs,
   craneLib,
   pkg-config,
-  openssl,
-  gtk3,
-  webkitgtk_4_1,
+  runtime,
   src,
   manifestSrc,
   resourceSrc,
@@ -19,12 +17,13 @@ let
     inherit
       lib
       pkgs
+      runtime
       resourceSrc
       craneLib
       version
       ;
   };
-  frontend = pkgs.callPackage ./frontend.nix {
+  frontend = pkgs.buildPackages.callPackage ./frontend.nix {
     src = frontendSrc;
     inherit apiUrl;
     inherit bun2nix;
@@ -50,7 +49,7 @@ let
       cargoLock = lock;
     };
     nativeBuildInputs = [ pkg-config ];
-    buildInputs = [
+    buildInputs = with runtime; [
       openssl
       gtk3
       webkitgtk_4_1
@@ -98,5 +97,6 @@ in
 pkgs.callPackage ./wrap-gui.nix {
   inherit common version unwrapped;
   inherit (args) buildInputs;
+  inherit (runtime) desktop-file-utils;
   extraAttrs = { inherit frontend cargoArtifacts; };
 }

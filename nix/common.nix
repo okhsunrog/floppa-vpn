@@ -1,12 +1,14 @@
 {
   lib,
   pkgs,
+  runtime ? pkgs,
   resourceSrc ? null,
   craneLib ? null,
   version,
   resources ? pkgs.callPackage ./resources.nix {
     src = resourceSrc;
     inherit version craneLib;
+    inherit (runtime) iproute2 nftables systemd;
   },
 }:
 {
@@ -26,7 +28,7 @@
   runtimePath =
     "/run/wrappers/bin:"
     + lib.makeBinPath (
-      with pkgs;
+      with runtime;
       [
         iproute2
         nftables
