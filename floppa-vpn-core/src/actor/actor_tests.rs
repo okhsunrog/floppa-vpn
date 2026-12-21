@@ -1813,3 +1813,41 @@ async fn new_intent_cancels_carrier_recovery_before_reconfiguration() {
     let epoch = h.set(IntentRequest::Down).await;
     assert!(matches!(h.outcome(epoch).await, CycleOutcome::Down));
 }
+
+#[tokio::test]
+async fn compatible_region_change_advances_revision_without_restarting_tunnel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store =
+        crate::settings::SettingsStore::new(dir.path().join("settings.json"), Default::default());
+    let document = store.replace(0, Default::default()).unwrap();
+    let mut h = Harness::spawn_custom(
+        policy(),
+        ConfigStore::in_memory(configs()),
+        None,
+        None,
+        |actor| {
+            actor.settings_store = Some(store);
+            actor.settings.document = document;
+        },
+    );
+    h.set(IntentRequest::Configured {
+        private_routes: vec![],
+    })
+    .await;
+    h.wait_for_phase(Phase::Connected).await;
+    h.cmd_tx
+        .send(Command::Observed(Box::new(h.backend.observe().await)))
+        .await
+        .unwrap();
+    let mut settings = h.handle.get_settings().await.unwrap().document.settings;
+    settings.protocols.region_excludes_vless = true;
+    h.handle.update_settings(1, settings).await.unwrap();
+    let state = h
+        .wait_for("compatible intent applied", |s| {
+            s.applied_revision == Some(2)
+        })
+        .await;
+    assert_eq!(state.settings_revision, 2);
+    assert_eq!(h.backend.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(h.backend.stops(), 0);
+}

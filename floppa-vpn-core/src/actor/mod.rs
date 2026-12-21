@@ -1501,6 +1501,11 @@ impl TunnelActor {
         // cycle's `Cancelled`, released after a newer intent was accepted, must not overwrite what
         // that newer intent is about to report.
         if epoch == self.intent.epoch() {
+            // A compatible intent can take over the existing tunnel without
+            // RememberWinner. Wait for a confirmed connection, even after a dark poll.
+            if matches!(outcome, CycleOutcome::Connected { .. }) {
+                self.applied_revision = self.settings.intent_revision;
+            }
             self.last_outcome = Some(outcome.clone());
             self.outcome_serial += 1;
         }
