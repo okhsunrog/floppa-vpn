@@ -40,6 +40,63 @@ async fn paths(iface: &str) -> Result<Paths, ()> {
     linux_paths(&links, &v4, &v6, iface)
 }
 
+/// The routing table and rule priorities the network helper installs (floppa-network-helper's
+/// policy.rs). Kept in step by hand: the helper is a separate executable without this crate.
+#[cfg(target_os = "linux")]
+const POLICY_TABLE: &str = "1718382448";
+#[cfg(target_os = "linux")]
+const POLICY_MARK: &str = "0x666c6f70";
+
+/// Whether a running tunnel lost the rules that send traffic into its table. Read-only (`ip`
+/// needs no privileges to list), so it runs on every pass of the watcher.
+#[cfg(target_os = "linux")]
+async fn routing_lost() -> bool {
+    let mut lost = false;
+    for family in ["-4", "-6"] {
+        // A family that was never set up has no table, and `ip` fails for it (status 2, "FIB
+        // table does not exist"). Like any other failed look, that is not evidence of a leak.
+        let Ok(routes) = output(
+            "ip",
+            &["-j", family, "route", "show", "table", POLICY_TABLE],
+        )
+        .await
+        else {
+            continue;
+        };
+        let Ok(rules) = output("ip", &["-j", family, "rule", "show"]).await else {
+            continue;
+        };
+        lost |= linux_routing_lost(&routes, &rules) == Ok(true);
+    }
+    lost
+}
+
+/// A family whose Floppa table holds routes needs both rules: 31000 (more specific main
+/// routes first) and 31010 (then the Floppa table). Without 31010 the table is unused and
+/// traffic follows the underlay's default route. A family without routes was not set up.
+#[cfg(target_os = "linux")]
+fn linux_routing_lost(routes: &[u8], rules: &[u8]) -> Result<bool, ()> {
+    use serde_json::Value;
+    // `ip -j route show table N` prints nothing at all for a table that does not exist.
+    let routes: Vec<Value> = if routes.iter().all(u8::is_ascii_whitespace) {
+        Vec::new()
+    } else {
+        serde_json::from_slice(routes).map_err(|_| ())?
+    };
+    if routes.is_empty() {
+        return Ok(false);
+    }
+    let rules: Vec<Value> = serde_json::from_slice(rules).map_err(|_| ())?;
+    let present = |priority: u64| {
+        rules.iter().any(|r| {
+            r["priority"].as_u64() == Some(priority)
+                && r.get("not").is_some()
+                && r["fwmark"].as_str() == Some(POLICY_MARK)
+        })
+    };
+    Ok(!(present(31000) && present(31010)))
+}
+
 #[cfg(target_os = "linux")]
 fn linux_paths(links: &[u8], v4: &[u8], v6: &[u8], iface: &str) -> Result<Paths, ()> {
     use serde_json::Value;
@@ -155,7 +212,10 @@ impl RouteEvents {
             | libc::RTMGRP_IPV4_IFADDR
             | libc::RTMGRP_IPV6_IFADDR
             | libc::RTMGRP_IPV4_ROUTE
-            | libc::RTMGRP_IPV6_ROUTE) as u32;
+            | libc::RTMGRP_IPV6_ROUTE
+            | libc::RTMGRP_IPV4_RULE) as u32
+            // RTNLGRP_IPV6_RULE (19) has no legacy RTMGRP_ constant.
+            | 1 << (19 - 1);
         let result = unsafe {
             libc::bind(
                 fd.as_raw_fd(),
@@ -215,6 +275,15 @@ pub(crate) async fn watch(iface: String, tx: mpsc::Sender<Command>) {
                 return;
             }
             previous_link = link;
+        }
+        #[cfg(target_os = "linux")]
+        if routing_lost().await {
+            let seen_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            if tx.send(Command::RoutingLost { seen_at }).await.is_err() {
+                return;
+            }
         }
         if let Ok(current) = observation {
             #[cfg(target_os = "windows")]
@@ -294,6 +363,24 @@ mod tests {
             1
         );
         assert!(linux_paths(b"bad", b"[]", b"[]", "floppa0").is_err());
+    }
+    #[test]
+    fn routes_without_both_rules_are_a_leak() {
+        // As printed by iproute2 for the rules the helper installs.
+        let rules = br#"[{"priority":0,"src":"all","table":"local"},{"priority":31000,"not":null,"src":"all","fwmark":"0x666c6f70","table":"main","suppress_prefixlen":0,"protocol":"bgp"},{"priority":31010,"not":null,"src":"all","fwmark":"0x666c6f70","table":"1718382448","protocol":"bgp"},{"priority":32766,"src":"all","table":"main"}]"#;
+        let routes =
+            br#"[{"dst":"0.0.0.0/1","dev":"floppa0","protocol":"bgp","scope":"link","flags":[]}]"#;
+        assert_eq!(linux_routing_lost(routes, rules), Ok(false));
+        let networkd = br#"[{"priority":0,"src":"all","table":"local"},{"priority":32766,"src":"all","table":"main"}]"#;
+        assert_eq!(linux_routing_lost(routes, networkd), Ok(true));
+        let half = String::from_utf8(rules.to_vec())
+            .unwrap()
+            .replace("31010", "31011");
+        assert_eq!(linux_routing_lost(routes, half.as_bytes()), Ok(true));
+        // No tunnel routes, nothing to protect: disconnected, or a family that was not set up.
+        assert_eq!(linux_routing_lost(b"", networkd), Ok(false));
+        assert_eq!(linux_routing_lost(b"[]", networkd), Ok(false));
+        assert!(linux_routing_lost(routes, b"bad").is_err());
     }
 }
 

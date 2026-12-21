@@ -2194,3 +2194,27 @@ fn changed_underlay_stops_adopted_backend_and_does_not_resurrect_down_intent() {
     assert!(matches!(stopped.next, Status::Idle));
     assert!(stopped.effects.is_empty());
 }
+
+#[test]
+fn removed_routing_rules_rebuild_only_a_tunnel_that_was_already_up() {
+    let running = up_status(1, WG, params());
+    let connected_at = running.connected_at;
+    let status = Status::Up(running);
+    let intent = up_intent(1, &[WG], params());
+    let d = super::routing_lost(&status, &intent, &policy(), connected_at + 1);
+    assert!(matches!(
+        d.next,
+        Status::Unwinding {
+            reason: UnwindReason::TunnelDied,
+            ..
+        }
+    ));
+    assert!(d.effects.iter().any(|e| matches!(e, Effect::Unwind { .. })));
+    // Seen while the attempt was still installing the rules: not a loss.
+    let early = super::routing_lost(&status, &intent, &policy(), connected_at);
+    assert!(matches!(early.next, Status::Up(_)));
+    assert!(early.effects.is_empty());
+    let idle = super::routing_lost(&Status::Idle, &down(2), &policy(), connected_at + 1);
+    assert!(matches!(idle.next, Status::Idle));
+    assert!(idle.effects.is_empty());
+}

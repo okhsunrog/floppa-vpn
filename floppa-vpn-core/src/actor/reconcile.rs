@@ -120,6 +120,21 @@ pub fn network_changed(status: &Status, intent: &Intent, policy: &Policy) -> Dec
     }
 }
 
+/// Another program removed the policy rules of a running tunnel (see `Command::RoutingLost`).
+/// Rebuild it the way a dead tunnel is rebuilt, which installs the routing state again. Only an
+/// Up status that was already up when the loss was seen is affected.
+pub fn routing_lost(status: &Status, intent: &Intent, policy: &Policy, seen_at: i64) -> Decision {
+    match (status, intent) {
+        (Status::Up(running), Intent::Up(up)) if seen_at > running.connected_at => Decision::to(
+            unwinding(Cycle::reconnect(up, policy), UnwindReason::TunnelDied),
+        )
+        .with(Effect::Unwind {
+            extra: undo_for(running),
+        }),
+        _ => Decision::stay(status),
+    }
+}
+
 /// The intent, normalised against the epoch the current status belongs to.
 ///
 /// `Same` means "this status is already working on this intent"; `Newer` means a fresher intent has

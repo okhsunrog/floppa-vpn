@@ -754,6 +754,18 @@ impl TunnelActor {
                 );
                 Reconcile::Yes
             }
+            Command::RoutingLost { seen_at } => {
+                if matches!(&self.status, Status::Up(up) if seen_at > up.connected_at) {
+                    warn!(
+                        "the tunnel's routing rules were removed by another program; reconnecting"
+                    );
+                }
+                self.apply(
+                    reconcile::routing_lost(&self.status, &self.intent, &self.policy, seen_at),
+                    Instant::now(),
+                );
+                Reconcile::Yes
+            }
             Command::LinkChanged(link) => {
                 if self.link == link {
                     return Reconcile::No;

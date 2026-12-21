@@ -129,6 +129,14 @@ pub enum Command {
     LinkChanged(Link),
     /// Desktop underlay route changed; rebuild endpoint bindings after ordered teardown.
     NetworkChanged,
+    /// Linux: the tunnel's routes are in place but the policy rules that send traffic to them
+    /// are gone, deleted by another program (systemd-networkd removes foreign rules whenever it
+    /// configures one of its links). Traffic leaves over the underlay while the tunnel still
+    /// looks healthy. `seen_at` is a Unix time in seconds, so that a look taken while an
+    /// attempt was still installing the rules cannot tear down the tunnel it then brought up.
+    RoutingLost {
+        seen_at: i64,
+    },
     /// The platform reported how the system is running this VPN.
     ///
     /// Both facts arrive together and are normalised into one value before they get here, so the
