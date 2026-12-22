@@ -1,5 +1,7 @@
 # Foldfin connection diagnostics
 
+The proposed [shared diagnostics architecture](DIAGNOSTICS-ARCHITECTURE.md) is a design draft. This guide describes the current client.
+
 Open **Settings → Diagnostics → Foldfin** and choose a mode. Connect with Foldfin,
 reproduce the problem and use **Report a problem · Save report**. The native
 file picker saves a gzip-compressed tar archive. Extract it and open
