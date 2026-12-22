@@ -169,37 +169,21 @@ async fn recovery_resolves_provisioned_endpoints_without_recreating_device() {
     manager_lifecycle("h2_only", false, true).await;
 }
 async fn manager_lifecycle(transport: &str, h3: bool, discovery: bool) {
-    exercise(transport, h3, discovery, None).await;
+    exercise(transport, h3, discovery, false).await;
 }
 
 #[tokio::test]
 #[ignore = "release loopback comparison, run alone with --test-threads=1"]
 async fn diagnostic_overhead() {
-    use floppa_vpn_core::diagnostics::{DiagnosticMode::*, control};
+    let dir = tempfile::tempdir().unwrap();
+    floppa_vpn_core::diagnostics::init(dir.path(), floppa_vpn_core::diagnostics::Role::Vpn);
     for h3 in [false, true] {
-        let modes = [Normal, Detailed, Research];
-        for n in 0..6 {
-            for m in 0..3 {
-                let mode = modes[(n + m) % 3];
-                control(Some(mode), true);
-                exercise(
-                    if h3 { "h3_only" } else { "h2_only" },
-                    h3,
-                    false,
-                    Some(mode),
-                )
-                .await;
-            }
+        for _ in 0..6 {
+            exercise(if h3 { "h3_only" } else { "h2_only" }, h3, false, true).await;
         }
     }
-    control(Some(Normal), true);
 }
-async fn exercise(
-    transport: &str,
-    h3: bool,
-    discovery: bool,
-    bench: Option<floppa_vpn_core::diagnostics::DiagnosticMode>,
-) {
+async fn exercise(transport: &str, h3: bool, discovery: bool, bench: bool) {
     let (tls, ca) = tls();
     let server_drops = Arc::new(AtomicUsize::new(0));
     let client_drops = Arc::new(AtomicUsize::new(0));
@@ -340,7 +324,7 @@ async fn exercise(
         response
     );
     assert_eq!(manager.get_stats().await.unwrap().tx_bytes, 20);
-    if let Some(mode) = bench {
+    if bench {
         let mut frame = request.clone();
         frame.resize(1024, 0);
         frame[2..4].copy_from_slice(&1024u16.to_be_bytes());
@@ -361,7 +345,7 @@ async fn exercise(
         .await
         .expect("256 MiB loopback transfer");
         println!(
-            "rate {transport} {mode:?} {:.2}",
+            "rate {transport} unified {:.2}",
             256. * 1048576. * 8e-6 / begin.elapsed().as_secs_f64()
         );
         let _ = manager.stop().await;

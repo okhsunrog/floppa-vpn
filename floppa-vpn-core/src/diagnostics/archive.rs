@@ -1,418 +1,542 @@
-use super::*;
-use foldfin::transport::TransportDetail;
+use super::{
+    recorder::{Frame, Snapshot},
+    *,
+};
 use serde_json::{Value, json};
-use std::io;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
-fn append(
-    b: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>,
-    name: &str,
-    bytes: &[u8],
-) -> io::Result<()> {
-    let mut hdr = tar::Header::new_gnu();
-    hdr.set_mode(0o600);
-    hdr.set_size(bytes.len() as u64);
-    hdr.set_cksum();
-    b.append_data(&mut hdr, name, bytes)
+#[cfg(unix)]
+pub(crate) async fn encoded_snapshot(
+    since: Option<(u64, u64)>,
+    events_only: bool,
+) -> Result<String, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let guard = BUSY.try_acquire().map_err(|_| "busy")?;
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let mut data = recorder::snapshot();
+        if let Some((run, seq)) = since {
+            data.frames.retain(|r| r.run == run && r.seq >= seq);
+        }
+        if events_only {
+            data.frames
+                .retain(|r| matches!(r.data, Fact::Event { .. } | Fact::Network { .. }));
+            let discard = data.frames.len().saturating_sub(100);
+            data.frames.drain(..discard);
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        serde_json::to_writer(&mut gz, &data).map_err(|e| e.to_string())?;
+        let bytes = gz.finish().map_err(|e| e.to_string())?;
+        if bytes.len() > 5_800_000 {
+            return Err("history too large".into());
+        }
+        Ok(STANDARD.encode(bytes))
+    })
+    .await
+    .map_err(|_| "history worker stopped")?
 }
-fn lines<T: Serialize>(items: &VecDeque<T>) -> io::Result<Vec<u8>> {
-    let mut v = Vec::new();
-    for item in items {
-        serde_json::to_writer(&mut v, item)?;
-        v.push(b'\n');
+#[cfg(unix)]
+fn decode(s: &str) -> Option<Snapshot> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    let bytes = STANDARD.decode(s).ok()?;
+    let mut buf = Vec::new();
+    flate2::read::GzDecoder::new(bytes.as_slice())
+        .take(20_000_001)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() > 20_000_000 {
+        return None;
     }
-    Ok(v)
+    serde_json::from_slice(&buf).ok()
 }
-fn wire(t: &TransportStats) -> Value {
-    let detail = match t.detail {
-        TransportDetail::H2 {
-            acked_bytes,
-            rtt_var_us,
-            retransmissions,
-            unacked_segments,
-        } => {
-            json!({"acked":acked_bytes,"rtt_var_us":rtt_var_us,"retransmits":retransmissions,"unacked_segments":unacked_segments})
-        }
-        TransportDetail::H3 {
-            congestion,
-            lost_packets,
-            sent_packets,
-            congestion_events,
-            black_holes,
-        } => {
-            json!({"cc":format!("{congestion:?}"),"lost":lost_packets,"sent":sent_packets,"congestion_events":congestion_events,"black_holes":black_holes})
-        }
-    };
-    let q = t.queue;
-    json!({"rtt_us":t.rtt_us,"min_rtt_us":t.min_rtt_us,"cwnd":t.cwnd_bytes,"mtu":t.path_mtu,"queued":t.queued_bytes,"tx":t.tx_bytes,"rx":t.rx_bytes,"pacing_kbps":q.pacing_kbps,"submissions":q.submissions,"submit_wait_us":q.submission_wait_us,"max_submit_wait_us":q.max_submission_wait_us,"scheduled":q.scheduled_packets,"flow_wait_us":q.flow_wait_us,"flow_drops":q.flow_drops,"detail":detail})
+
+#[derive(Default, Clone)]
+pub struct Client {
+    #[cfg(unix)]
+    remote: Option<std::sync::Arc<crate::remote::RemoteActor>>,
 }
-fn percentile(v: &[u64], p: usize) -> Option<u64> {
-    v.get((v.len() * p).div_ceil(100).saturating_sub(1))
+#[derive(Serialize, Type)]
+pub struct Entry {
+    pub at: f64,
+    pub source: Role,
+    pub name: String,
+    pub result: String,
+    pub protocol: Option<String>,
+    pub detail: Option<String>,
+}
+#[derive(Serialize, Type)]
+pub struct Overview {
+    pub events: Vec<Entry>,
+    pub storage_failed: bool,
+    pub incomplete: bool,
+    pub service_missing: bool,
+}
+
+impl Client {
+    #[cfg(unix)]
+    pub fn remote(owner: std::sync::Arc<crate::remote::RemoteActor>) -> Self {
+        Self {
+            remote: Some(owner),
+        }
+    }
+    pub async fn mark(&self) {
+        #[cfg(unix)]
+        if let Some(owner) = &self.remote
+            && matches!(
+                tokio::time::timeout(Duration::from_secs(2), owner.diagnostic_mark()).await,
+                Ok(Ok(()))
+            )
+        {
+            return;
+        }
+
+        note("mark", "user");
+    }
+    async fn read<T: Send + 'static>(
+        &self,
+        events_only: bool,
+        f: impl FnOnce(Snapshot, bool) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        static LOCK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let guard = LOCK.acquire().await.map_err(|_| "unavailable")?;
+        #[cfg(unix)]
+        let remote = if let Some(owner) = &self.remote {
+            Some(
+                tokio::time::timeout(
+                    Duration::from_secs(7),
+                    owner.diagnostic_snapshot(events_only),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok),
+            )
+        } else {
+            None
+        };
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            #[allow(unused_mut)]
+            let mut local = recorder::snapshot();
+            if events_only {
+                local
+                    .frames
+                    .retain(|r| matches!(r.data, Fact::Event { .. } | Fact::Network { .. }));
+            }
+            #[allow(unused_mut)]
+            let mut missing = false;
+            #[cfg(unix)]
+            if let Some(result) = remote {
+                if let Some(other) = result.as_deref().and_then(decode) {
+                    local.frames.extend(other.frames);
+                    local.missed = local.missed.saturating_add(other.missed);
+                    local.malformed = local.malformed.saturating_add(other.malformed);
+                    local.storage_failed |= other.storage_failed;
+                    local.truncated |= other.truncated;
+                    local.normalize();
+                } else {
+                    missing = true;
+                    #[cfg(target_os = "android")]
+                    recorder::previous_service(&mut local);
+                }
+            }
+            f(local, missing)
+        })
+        .await
+        .map_err(|_| "diagnostics worker stopped".into())
+    }
+    pub async fn overview(&self) -> Result<Overview, String> {
+        self.read(true, |s, missing| Overview {
+            events: s
+                .frames
+                .iter()
+                .rev()
+                .filter_map(|r| match r.data {
+                    Fact::Event {
+                        name,
+                        result,
+                        carrier,
+                        id,
+                        duration_ms,
+                    } => Some(Entry {
+                        at: r.at as f64,
+                        source: r.source,
+                        name: name.0.into(),
+                        result: result.0.into(),
+                        protocol: carrier.map(|p| p.0.into()),
+                        detail: match result.0 {
+                            "signal" | "panic" => Some(id.to_string()),
+                            _ => duration_ms.map(|ms| format!("{ms} ms")),
+                        },
+                    }),
+                    Fact::Network { medium, .. } => Some(Entry {
+                        at: r.at as f64,
+                        source: r.source,
+                        name: "network".into(),
+                        result: medium.0.into(),
+                        protocol: None,
+                        detail: None,
+                    }),
+                    _ => None,
+                })
+                .take(100)
+                .collect(),
+            storage_failed: s.storage_failed,
+            incomplete: s.missed != 0 || s.malformed != 0 || s.truncated,
+            service_missing: missing,
+        })
+        .await
+    }
+    pub async fn export(&self, version: &'static str) -> Result<Vec<u8>, String> {
+        self.export_with_logs(version, None).await
+    }
+    pub async fn export_with_logs(
+        &self,
+        version: &'static str,
+        raw_logs: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        self.read(false, move |s, missing| {
+            build(s, missing, version, raw_logs)
+        })
+        .await?
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn percentile(values: &[u64], p: usize) -> Option<u64> {
+    values
+        .get((values.len() * p).div_ceil(100).saturating_sub(1))
         .copied()
 }
-fn build(h: History, skipped: u64, app: &str, at: u64) -> io::Result<Vec<u8>> {
+
+#[derive(Clone, Copy)]
+struct Counter {
+    at: u64,
+    elapsed: u64,
+    tx: u64,
+    rx: u64,
+    rtt: Option<u64>,
+    loss: Option<u64>,
+}
+fn point(row: &Frame, prev: &mut BTreeMap<(u64, u64), Counter>, start: u64) -> Option<Value> {
+    let (id, carrier, tx, rx, mtu, wire) = match row.data {
+        Fact::Traffic {
+            id,
+            carrier,
+            tx,
+            rx,
+            ..
+        } if carrier.0 != "foldfin" => (id, carrier, tx, rx, None, None),
+        Fact::Transport {
+            id,
+            carrier,
+            tx,
+            rx,
+            mtu_drops,
+            wire,
+            ..
+        } => (id, carrier, tx, rx, Some(mtu_drops), wire),
+        _ => return None,
+    };
+    let current = Counter {
+        at: row.at,
+        elapsed: row.elapsed_ms,
+        tx,
+        rx,
+        rtt: wire.map(|w| w.rtt_us),
+        loss: wire.map(|w| w.losses()),
+    };
+    let mut speed = None;
+    let mut lost = None;
+    if let Some(last) = prev.insert((row.run, id), current)
+        && let Some(interval) = row.elapsed_ms.checked_sub(last.elapsed)
+        && (1..=3000).contains(&interval)
+        && row.at.saturating_sub(last.at) <= 3000
+        && tx >= last.tx
+        && rx >= last.rx
+    {
+        speed = Some([
+            (tx - last.tx).saturating_mul(8) / interval,
+            (rx - last.rx).saturating_mul(8) / interval,
+        ]);
+        lost = current
+            .loss
+            .zip(last.loss)
+            .and_then(|(a, b)| a.checked_sub(b));
+    }
+    Some(json!([
+        row.at - start,
+        carrier,
+        speed.map(|v| v[0]),
+        speed.map(|v| v[1]),
+        current.rtt.map(|r| r as f64 / 1000.),
+        lost,
+        wire.map(|w| w.queued),
+        mtu,
+        tx,
+        rx,
+        id
+    ]))
+}
+
+fn build(s: Snapshot, missing: bool, app: &str, raw_logs: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    let start = s.frames.first().map_or_else(recorder::utc, |r| r.at);
+    let end = s.frames.last().map_or(start, |r| r.at);
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
     ));
-    let manifest = json!({"schema":1,"exported_utc":chrono::Utc::now().to_rfc3339(),"app_version":app,"foldfin_revision":env!("FOLDFIN_REV"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"android_api":h.android_api,"mode":h.mode,"window_ms":h.mode.window(),"snapshot_ms":at,"evictions":h.evicted,"skipped_samples":skipped,"profiles":h.profiles,"latest_network":h.latest_network,"time":"monotonic ms since recorder start","units":"payload IP bytes, H2 TCP bytes incl retransmissions / PMTU, H3 UDP bytes / max UDP payload. Counters restart on each attachment. Charge is device-wide. Context switches count the main thread, not CPU wakeups."});
-    let mut rtts = Vec::new();
+    let mut append = |name: &str, body: &[u8]| -> io::Result<()> {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o600);
+        header.set_size(body.len() as u64);
+        header.set_cksum();
+        builder.append_data(&mut header, name, body)
+    };
+    let mut profiles = Vec::new();
+    let mut events = Vec::new();
+    let mut resources = Vec::new();
     let mut chart = Vec::new();
-    let mut timeline = h.events.clone();
-    // A timeout does not tell us whether a packet reached the other host.
-    // A successful CONNECT-IP or an explicit rejection is stronger evidence.
-    for profile in &h.profiles {
-        let events = || h.events.iter().filter(|e| e.id == profile.id);
-        let probe = |kind: &str| {
-            events().find(|e| e.name == "candidate" && e.carrier == Some(kind) && e.result == "ok")
-        };
-        let first = events().find(|e| e.name == "connect_ip");
-        if profile.policy == "auto"
-            && let Some(e) = first
-            && !events().any(|x| x.name == "auto")
-        {
-            let decision = match (probe("H2"), probe("H3"), e.carrier) {
-                (Some(_), Some(_), Some("H2")) => "h2_faster",
-                (Some(_), Some(_), _) => "h3_preferred",
-                (Some(_), None, _) => "only_h2",
-                (None, Some(_), _) => "only_h3",
-                _ => "unknown",
-            };
-            timeline.push_back(Event {
-                ms: e.ms.saturating_sub(e.duration_ms.unwrap_or(0)),
-                name: "auto",
-                result: decision,
-                duration_ms: None,
-                ..*e
-            });
-        }
-    }
-    let mut last_first_rx = None;
-    let mut last_id = None;
-    let mut delivery = Vec::new();
-    let mut transport = Vec::new();
-    let mut prev: Option<Sample> = None;
-    let mut stalls = Vec::new();
-    let mut pending = None;
-    let mut stall = false;
-    let mut last_wire: Option<(u64, TransportStats)> = None;
-    let mut jitter = Vec::new();
-    for sample in &h.samples {
-        let p = sample.data;
-        if let Some(elapsed) = p.first_rx_ms
-            && last_first_rx != Some(p.id)
-        {
-            last_first_rx = Some(p.id);
-            if let Some(profile) = h.profiles.iter().find(|pr| pr.id == p.id) {
-                let stamp = profile.ms.saturating_add(elapsed);
-                if stamp >= at.saturating_sub(h.mode.window()) {
-                    timeline.push_back(Event {
-                        ms: stamp,
-                        id: p.id,
-                        name: "first_rx",
-                        result: "ok",
-                        duration_ms: Some(elapsed),
-                        carrier: Some(p.carrier),
-                    });
+    let mut rtt = Vec::new();
+    let mut counters = BTreeMap::new();
+    let mut opened = BTreeSet::new();
+    let mut closed = BTreeSet::new();
+    let (mut completed, mut failed, mut pauses, mut android) = (0, 0, 0, None);
+    let mut all = Vec::new();
+    for frame in &s.frames {
+        serde_json::to_writer(&mut all, frame)?;
+        all.push(b'\n');
+        let ms = frame.at - start;
+        match frame.data {
+            Fact::Event {
+                name, result, id, ..
+            } => {
+                if name.0 == "recovery" {
+                    if result.0 == "start" {
+                        opened.insert((frame.run, id));
+                    } else if result.0 != "abandoned" {
+                        closed.insert((frame.run, id));
+                        if result.0 == "ok" {
+                            completed += 1
+                        } else {
+                            failed += 1
+                        }
+                    }
+                }
+                if name.0 == "rx_silence" && result.0 == "observed" {
+                    pauses += 1;
+                }
+                let mut v = serde_json::to_value(frame)?;
+                v["ms"] = json!(ms);
+                events.push(v);
+            }
+            Fact::Network { medium, api, .. } => {
+                if api > 0 {
+                    android = Some(api);
+                }
+                events
+                    .push(json!({"ms":ms,"source":frame.source,"name":"network","result":medium}));
+            }
+            Fact::Profile { .. } | Fact::Resources { .. } => {
+                let mut v = serde_json::to_value(frame)?;
+                v["ms"] = json!(ms);
+                if matches!(frame.data, Fact::Profile { .. }) {
+                    profiles.push(v)
+                } else {
+                    resources.push(v)
+                }
+            }
+            _ => {
+                if let Fact::Transport { wire: Some(w), .. } = frame.data {
+                    rtt.push(w.rtt_us);
+                }
+                if let Some(v) = point(frame, &mut counters, start) {
+                    chart.push(v);
                 }
             }
         }
-        if last_id == Some(p.id) {
-            delivery.pop();
-        }
-        last_id = Some(p.id);
-        delivery.push(p);
-        let mut val = serde_json::to_value(p)?;
-        let mut speed = None;
-        let mut loss = None;
-        if let Some(old) = prev.filter(|o| o.data.id == p.id && p.ms > o.data.ms) {
-            let elapsed = p.ms - old.data.ms;
-            val["interval_ms"] = json!(elapsed);
-            let tx = p.tx.saturating_sub(old.data.tx);
-            let rx = p.rx.saturating_sub(old.data.rx);
-            speed = Some([
-                tx.saturating_mul(8) / elapsed,
-                rx.saturating_mul(8) / elapsed,
-            ]);
-            if rx > 0 || tx == 0 || elapsed > 10000 {
-                pending = None;
-                stall = false;
-            } else {
-                let since = *pending.get_or_insert(old.data.ms);
-                if p.ms - since >= 5000 && !stall {
-                    stalls.push(json!({"ms":p.ms,"id":p.id,"since_ms":since,"tx":p.tx,"rx":p.rx}));
-                    stall = true;
-                }
-            }
-        } else {
-            pending = None;
-            stall = false;
-        }
-        if let Some(t) = sample.transport {
-            val["wire"] = wire(&t);
-            rtts.push(t.rtt_us);
-            if let Some((_, old)) = last_wire.filter(|(id, _)| *id == p.id) {
-                val["transport_delta_bytes"] = json!([
-                    t.tx_bytes.saturating_sub(old.tx_bytes),
-                    t.rx_bytes.saturating_sub(old.rx_bytes)
-                ]);
-                let delta = t.rtt_us.abs_diff(old.rtt_us);
-                jitter.push(delta);
-                val["rtt_change_us"] = json!(delta);
-                loss = match (old.detail, t.detail) {
-                    (
-                        TransportDetail::H2 {
-                            retransmissions: a, ..
-                        },
-                        TransportDetail::H2 {
-                            retransmissions: b, ..
-                        },
-                    ) => Some(u64::from(b.saturating_sub(a))),
-                    (
-                        TransportDetail::H3 {
-                            lost_packets: a, ..
-                        },
-                        TransportDetail::H3 {
-                            lost_packets: b, ..
-                        },
-                    ) => Some(b.saturating_sub(a)),
-                    _ => None,
-                };
-            }
-            last_wire = Some((p.id, t));
-        }
-        val["payload_kbps"] = json!(speed);
-        serde_json::to_writer(&mut transport, &val)?;
-        transport.push(b'\n');
-        chart.push(json!([
-            p.ms,
-            p.carrier,
-            speed.map(|v| v[0]),
-            speed.map(|v| v[1]),
-            sample.transport.map(|t| t.rtt_us as f64 / 1000.),
-            loss,
-            sample.transport.map(|t| t.queued_bytes),
-            p.mtu_drops,
-            p.tx,
-            p.rx,
-            p.id
-        ]));
-        prev = Some(*sample);
     }
-    rtts.sort_unstable();
-    jitter.sort_unstable();
-    timeline.make_contiguous().sort_by_key(|e| e.ms);
-    let confirmations = h
-        .events
-        .iter()
-        .filter(|e| e.name == "probe" && e.result == "ok")
-        .map(|e| e.id)
-        .collect::<std::collections::BTreeSet<_>>();
-    let summary = json!({"peer_probe_confirmed":confirmations,"delivery":delivery,"samples":h.samples.len(),"transport_samples":rtts.len(),"events":timeline.len(),"attached":h.events.iter().filter(|e|e.name=="attached").count(),"failed_attempts":h.events.iter().filter(|e|e.name=="attach").count(),"recoveries":h.events.iter().filter(|e|e.name=="recovery"&&e.result=="ok").count(),"rtt_p50_us":percentile(&rtts,50),"rtt_p95_us":percentile(&rtts,95),"rtt_change_p95_us":percentile(&jitter,95),"possible_stalls":stalls});
-    append(
-        &mut builder,
-        "manifest.json",
-        &serde_json::to_vec_pretty(&manifest)?,
-    )?;
-    append(
-        &mut builder,
-        "summary.json",
-        &serde_json::to_vec_pretty(&summary)?,
-    )?;
-    append(&mut builder, "events.jsonl", &lines(&timeline)?)?;
-    append(&mut builder, "network.jsonl", &lines(&h.network)?)?;
-    append(&mut builder, "resources.jsonl", &lines(&h.resources)?)?;
-    append(&mut builder, "transport.jsonl", &transport)?;
-    let data = json!({"summary":summary,"manifest":manifest,"events":timeline,"resources":h.resources,"network":h.network,"chart":chart});
+    rtt.sort_unstable();
+    let summary = json!({
+        "samples":chart.len(), "events":events.len(),
+        "rtt_p50_us":percentile(&rtt,50), "rtt_p95_us":percentile(&rtt,95),
+        "pauses":pauses, "recovery_started":opened.len(), "recovered":completed,
+        "recovery_unsuccessful":failed, "recovery_without_result":opened.difference(&closed).count()
+    });
+    let manifest = json!({
+        "schema":2, "includes_text_logs":raw_logs.is_some(),
+        "app_version":app,"foldfin_revision":env!("FOLDFIN_REV"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"android_api":android,
+        "exported_utc":chrono::Utc::now().to_rfc3339(),"first_utc_ms":start,"snapshot_ms":end-start,
+        "skipped":s.missed,"malformed":s.malformed,"storage_failed":s.storage_failed,"service_missing":missing,"truncated":s.truncated,
+        "profiles":profiles,"time":"at = unix ms. elapsed_ms monotonic per run. UI and owner clocks are approximate. A missing tail is possible after exit.",
+        "units":"Traffic = engine counters. Foldfin transport = IP payload and optional wire metrics. H2 retransmissions and H3 locally sent packet losses differ."});
+    append("manifest.json", &serde_json::to_vec_pretty(&manifest)?)?;
+    append("summary.json", &serde_json::to_vec_pretty(&summary)?)?;
+    append("history.jsonl", &all)?;
+    if let Some(logs) = raw_logs {
+        append("sensitive-logs.tar.gz", &logs)?;
+    }
+    let data = json!({"summary":summary,"manifest":manifest,"events":events,"resources":resources,"chart":chart});
     let html =
         include_str!("report.html").replace("/*DATA*/", &data.to_string().replace('<', "\\u003c"));
-    append(&mut builder, "report.html", html.as_bytes())?;
-    let bytes = builder.into_inner()?.finish()?;
-    if bytes.len() > 5_800_000 {
-        return Err(io::Error::other("diagnostics exceeds IPC limit"));
-    }
-    Ok(bytes)
-}
-
-/// Snapshot in the process that owns the tunnel. Encoding never runs on the
-/// actor or carrier tasks. Do not mix the report with arbitrary tracing files.
-pub async fn export(app: String) -> Result<Vec<u8>, String> {
-    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let guard = BUSY.try_acquire().map_err(|_| "busy")?;
-    if app.len() > 48
-        || !app
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-    {
-        return Err("invalid version".into());
-    }
-    tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        let (h, at) = {
-            let mut state = locked();
-            let at = now();
-            state.prune(at);
-            (state.clone(), at)
-        };
-        build(h, SKIPPED.load(Ordering::Relaxed), &app, at).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "diagnostics worker stopped")?
+    append("report.html", html.as_bytes())?;
+    builder.into_inner()?.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
     use std::io::Read;
-    fn sample(time: u64, id: u64, bytes: u64) -> Sample {
-        let data = Payload {
-            ms: time,
-            id,
-            carrier: "H3",
-            tx: bytes,
-            rx: 10,
-            tx_packets: bytes / 1280,
-            rx_packets: 1,
-            mtu_drops: 0,
-            last_rx_age_ms: Some(time),
-            first_rx_ms: Some(100),
-        };
-        let t = TransportStats {
-            connection: id,
-            rtt_us: time % 1473 + 1000,
-            min_rtt_us: 1000,
-            cwnd_bytes: 100000,
-            path_mtu: 1350,
-            queued_bytes: time % 1200,
-            tx_bytes: bytes + 128,
-            rx_bytes: 56,
-            queue: Default::default(),
-            detail: TransportDetail::H3 {
-                congestion: foldfin::transport::Congestion::Cubic,
-                lost_packets: time / 5000,
-                sent_packets: bytes / 1280,
-                congestion_events: 3,
-                black_holes: 0,
-            },
-        };
-        Sample {
-            data,
-            transport: Some(t),
-        }
-    }
     fn unpack(bytes: &[u8]) -> BTreeMap<String, String> {
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
-        tar.entries()
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+        archive
+            .entries()
             .unwrap()
-            .map(|entry| {
-                let mut entry = entry.unwrap();
+            .map(|e| {
+                let mut f = e.unwrap();
                 let mut body = String::new();
-                entry.read_to_string(&mut body).unwrap();
-                (entry.path().unwrap().to_string_lossy().into_owned(), body)
+                f.read_to_string(&mut body).unwrap();
+                (f.path().unwrap().to_string_lossy().into_owned(), body)
             })
             .collect()
     }
-    #[test]
-    fn incident_is_local_self_contained_and_resets_deltas() {
-        let mut h = History {
-            mode: DiagnosticMode::Detailed,
-            ..Default::default()
-        };
-        for i in 0..=12 {
-            h.sample(sample(i * 500, 42, 1280 * i))
+
+    fn event(run: u64, seq: u64, id: u64, name: &'static str, result: &'static str) -> Frame {
+        Frame {
+            run,
+            seq,
+            at: seq * 1000,
+            elapsed_ms: seq * 1000,
+            source: Role::Vpn,
+            pinned: false,
+            data: Fact::Event {
+                name: code(name),
+                result: code(result),
+                id,
+                duration_ms: None,
+                carrier: None,
+            },
         }
-        h.sample(sample(6300, 43, 1));
-        h.event(
-            42,
-            "attach",
-            reason(&foldfin::error::Error::InvalidConfig(
-                "secret.example:443".into(),
-            )),
-            None,
-            None,
-        );
-        let bytes = build(h, 1, "test", 6300).unwrap();
-        let files = unpack(&bytes);
-        assert_eq!(files.len(), 7);
-        assert!(files.values().all(|s| !s.contains("secret.example")));
+    }
+    #[test]
+    fn missing_outcome_is_not_success_and_never_joins_across_processes() {
+        let mut s = Snapshot::default();
+        s.frames.extend([
+            event(1, 1, 15, "carrier_lost", "lost"),
+            event(1, 2, 34, "recovery", "start"),
+            event(1, 3, 15, "ended", "stop"),
+            event(2, 4, 34, "recovery", "start"),
+            event(2, 5, 34, "recovery", "ok"),
+            event(2, 6, 35, "recovery", "start"),
+            event(2, 7, 35, "recovery", "connection_rejected"),
+            event(2, 8, 36, "candidate", "ok"),
+            event(2, 9, 36, "connect_ip", "ok"),
+            event(2, 10, 36, "secret.example", "token/PRIVATE"),
+        ]);
+        let files = unpack(&build(s, true, "test", None).unwrap());
+        assert_eq!(files.len(), 4);
+        let summary: Value = serde_json::from_str(&files["summary.json"]).unwrap();
+        assert_eq!(summary["recovery_started"], 3);
+        assert_eq!(summary["recovery_without_result"], 1);
+        assert_eq!(summary["recovery_unsuccessful"], 1);
+        assert_eq!(summary["recovered"], 1);
+        assert!(!files["history.jsonl"].contains("only_h2"));
         assert!(!files["report.html"].contains("/*DATA*/"));
         assert!(files["report.html"].contains("default-src 'none'"));
-        let summary: Value = serde_json::from_str(&files["summary.json"]).unwrap();
-        assert_eq!(summary["possible_stalls"].as_array().unwrap().len(), 1);
-        let last: Value =
-            serde_json::from_str(files["transport.jsonl"].lines().last().unwrap()).unwrap();
-        assert_eq!(last["payload_kbps"], Value::Null);
-        assert_eq!(last["rtt_change_us"], Value::Null);
+        assert!(
+            files
+                .values()
+                .all(|f| !f.contains("secret.example") && !f.contains("PRIVATE"))
+        );
+        assert!(files["manifest.json"].contains("\"service_missing\": true"));
     }
+
     #[test]
-    fn mode_limits_and_retention_are_bounded() {
-        for mode in [
-            DiagnosticMode::Normal,
-            DiagnosticMode::Detailed,
-            DiagnosticMode::Research,
-        ] {
-            let mut h = History {
-                mode,
-                ..Default::default()
+    fn typed_foldfin_metrics_and_generic_events_share_the_archive() {
+        use foldfin::transport::{TransportDetail, TransportStats};
+        let mut s = Snapshot::default();
+        for i in 1..=20 {
+            let mut f = event(3, i, 2, "attached", "ok");
+            let h2 = i > 10;
+            let t = TransportStats {
+                connection: 1,
+                rtt_us: 220_000,
+                min_rtt_us: 200_000,
+                cwnd_bytes: 8192,
+                path_mtu: 1400,
+                queued_bytes: 0,
+                tx_bytes: 10 * i,
+                rx_bytes: 200 * i,
+                queue: Default::default(),
+                detail: if h2 {
+                    TransportDetail::H2 {
+                        acked_bytes: i,
+                        rtt_var_us: 3000,
+                        retransmissions: 2,
+                        unacked_segments: 5,
+                    }
+                } else {
+                    TransportDetail::H3 {
+                        congestion: foldfin::transport::Congestion::Cubic,
+                        lost_packets: 1,
+                        sent_packets: i,
+                        congestion_events: 1,
+                        black_holes: 0,
+                    }
+                },
             };
-            for i in 0..40000 {
-                h.sample(sample(i * 250, i, i * 10));
-            }
-            assert!(h.samples.len() <= mode.capacity());
-            assert!(h.evicted > 0);
-            h.prune(40000 * 250 + mode.window());
-            assert!(h.samples.is_empty());
-        }
-    }
-    #[test]
-    fn idle_periods_do_not_count_as_stalls() {
-        let mut h = History::default();
-        for i in 0..10 {
-            h.sample(sample(i * 5000, 3, 1280))
-        }
-        let files = unpack(&build(h, 0, "test", 45000).unwrap());
-        let summary: Value = serde_json::from_str(&files["summary.json"]).unwrap();
-        assert_eq!(summary["possible_stalls"], json!([]));
-    }
-    #[test]
-    #[ignore = "release timing of the recorder and full research export"]
-    fn recorder_cost() {
-        use std::hint::black_box;
-        for mode in [
-            DiagnosticMode::Normal,
-            DiagnosticMode::Detailed,
-            DiagnosticMode::Research,
-        ] {
-            let mut h = History {
-                mode,
-                ..Default::default()
+            f.data = Fact::Transport {
+                id: if h2 { 2 } else { 1 },
+                carrier: code(if h2 { "H2" } else { "H3" }),
+                tx: 1000 * i,
+                rx: 12000 * i,
+                tx_packets: i,
+                rx_packets: 10 * i,
+                mtu_drops: 0,
+                last_rx_age_ms: Some(100),
+                wire: Some(t.into()),
             };
-            let mut n = 1u64;
-            let now = Instant::now();
-            for i in 0..100000 {
-                n = n.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let mut point = sample(i * 250, 7, i * 789214 + n % 470230);
-                let t = point.transport.as_mut().unwrap();
-                t.rtt_us = n % 200000;
-                t.queued_bytes = n % 1000000;
-                t.cwnd_bytes = n % 400000;
-                t.rx_bytes = i * 788888 + n % 488888;
-                point.data.rx = t.rx_bytes.saturating_sub(250);
-                if mode == DiagnosticMode::Normal {
-                    point.transport = None;
-                }
-                h.sample(black_box(point));
-            }
-            let ns = now.elapsed().as_nanos() / 100000;
-            let count = h.samples.len();
-            let started = Instant::now();
-            let archive = build(h, 0, "bench", 25000000).unwrap();
-            println!(
-                "{mode:?} {ns} ns/record, {} B/sample, {count} samples, {} compressed bytes in {:?}",
-                size_of::<Sample>(),
-                archive.len(),
-                started.elapsed()
-            );
+            s.frames.push(f);
         }
+        s.frames
+            .push(event(3, 10, 1, "carrier_lost", "control_stream_ended"));
+        s.frames.push(event(3, 11, 11, "recovery", "start"));
+        s.frames.push(event(3, 12, 11, "recovery", "ok"));
+        s.frames.push(event(4, 14, 1, "mark", "user"));
+        let json = serde_json::to_vec(&s).unwrap();
+        let mut decoded: Snapshot = serde_json::from_slice(&json).unwrap();
+        decoded.normalize();
+        let bytes = build(decoded, false, "test", None).unwrap();
+        let files = unpack(&bytes);
+        assert!(files["history.jsonl"].contains("retransmits"));
+        assert!(files["history.jsonl"].contains("black_holes"));
+        assert!(files["history.jsonl"].contains("control_stream_ended"));
+        assert!(files["report.html"].contains("H2"));
+        assert!(!files.contains_key("sensitive-logs.tar.gz"));
+    }
+    #[test]
+    fn rate_does_not_cross_sleep_restart_or_counter_reset() {
+        let mut last = BTreeMap::new();
+        let mut sample = |run, at, tx| {
+            let mut r = event(run, at, 1, "actor", "idle");
+            r.data = Fact::Traffic {
+                id: 2,
+                carrier: code("wireguard"),
+                tx,
+                rx: 10,
+                last_rx_age_ms: None,
+                handshake_age_ms: None,
+            };
+            point(&r, &mut last, 0).unwrap()[2].clone()
+        };
+        assert!(sample(1, 1, 10).is_null());
+        assert_eq!(sample(1, 2, 1010), 8);
+        assert!(sample(1, 3, 1).is_null());
+        assert!(sample(1, 40, 2000).is_null());
+        assert!(sample(2, 41, 3000).is_null());
     }
 }

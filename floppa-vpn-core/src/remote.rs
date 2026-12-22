@@ -203,11 +203,29 @@ impl RemoteActor {
         }
         debug!("opened a connection to the tunnel process");
         self.reports.store(
-            published.foldfin_reports,
+            published.diagnostic_history,
             std::sync::atomic::Ordering::Release,
         );
         *guard = Some(client.clone());
         Ok(client)
+    }
+
+    pub(crate) async fn diagnostic_mark(&self) -> Result<(), String> {
+        self.check_reports().await?;
+        let client = self.client().await.map_err(|e| e.to_string())?;
+        client
+            .diagnostic_mark(Self::deadline(CALL_DEADLINE))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub(crate) async fn diagnostic_snapshot(&self, events_only: bool) -> Result<String, String> {
+        self.check_reports().await?;
+        let client = self.client().await.map_err(|e| e.to_string())?;
+        client
+            .diagnostic_snapshot(Self::deadline(CALL_DEADLINE), events_only)
+            .await
+            .map_err(|e| e.to_string())?
     }
 
     async fn check_reports(&self) -> Result<(), String> {
@@ -215,7 +233,7 @@ impl RemoteActor {
         if self.reports.load(std::sync::atomic::Ordering::Acquire) {
             Ok(())
         } else {
-            Err("Upgrade the tunnel service for Foldfin diagnostics".into())
+            Err("Upgrade the tunnel service for diagnostics".into())
         }
     }
     async fn drop_client(&self) {
@@ -384,6 +402,9 @@ async fn mirror(remote: Arc<RemoteActor>, state_tx: watch::Sender<TunnelState>) 
                         now = published.boot,
                         "following a new run of the tunnel actor"
                     );
+                    if following != NO_BOOT {
+                        crate::diagnostics::note("owner", "owner_restart");
+                    }
                     following = published.boot;
                     let _ = state_tx.send(published.state);
                 } else if published.state.seq > seq {
@@ -583,36 +604,6 @@ impl TunnelControl for RemoteActor {
 /// platforms where there is no second process at all.
 #[async_trait::async_trait]
 impl crate::logging::capture::LogRelay for RemoteActor {
-    async fn foldfin_diagnostics(
-        &self,
-        mode: Option<crate::diagnostics::DiagnosticMode>,
-        clear: bool,
-    ) -> Result<crate::diagnostics::DiagnosticStatus, String> {
-        self.check_reports().await?;
-        self.call("foldfin_diagnostics", |client| async move {
-            client
-                .foldfin_diagnostics(Self::deadline(CALL_DEADLINE), mode, clear)
-                .await
-        })
-        .await
-        .map_err(|e| e.to_string())
-    }
-    async fn foldfin_report(&self, version: String) -> Result<Vec<u8>, String> {
-        self.check_reports().await?;
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let encoded = self
-            .call("foldfin_report", |client| async move {
-                client
-                    .foldfin_report(Self::deadline(CALL_DEADLINE), version)
-                    .await
-            })
-            .await
-            .map_err(|e| e.to_string())??;
-        STANDARD
-            .decode(encoded)
-            .map_err(|_| "Invalid report from VPN service".into())
-    }
-
     async fn set_log_config(&self, config: &crate::logging::LogConfig) {
         let config = config.clone();
         let _ = self

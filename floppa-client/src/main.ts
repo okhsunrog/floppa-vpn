@@ -76,7 +76,17 @@ function setupConsoleForwarding() {
 setupConsoleForwarding()
 console.info('[web] Frontend initialized')
 
+// Only submit fixed codes. Messages, URLs and stack strings may carry user data.
+const reportUi = (event: Parameters<typeof commands.reportUiEvent>[0]) => {
+  if (isTauri()) void commands.reportUiEvent(event).catch(() => {})
+}
+window.addEventListener('error', () => reportUi('js_error'))
+window.addEventListener('unhandledrejection', () => reportUi('rejected_promise'))
 const app = createApp(App)
+app.config.errorHandler = (err) => {
+  reportUi('vue_error')
+  console.error(err)
+}
 
 // Setup Pinia first (needed for auth store and Pinia Colada)
 const pinia = createPinia()
@@ -317,6 +327,7 @@ if (isTauri()) {
 }
 
 app.mount('#app')
+reportUi('ready')
 
 // Check for voluntary updates (non-blocking)
 void updateStore.checkForUpdates()

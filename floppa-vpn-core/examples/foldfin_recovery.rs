@@ -19,12 +19,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let config = std::fs::read_to_string(std::env::args().nth(1).ok_or("config path required")?)?;
     let report = std::env::args_os().nth(2);
-    if report.is_some() {
-        floppa_vpn_core::diagnostics::control(
-            Some(floppa_vpn_core::diagnostics::DiagnosticMode::Detailed),
-            true,
-        );
-    }
     let handle = TunnelActor::spawn(
         create_backend(),
         Arc::new(get_platform()),
@@ -82,7 +76,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     logger.abort();
     if let Some(path) = report {
         use std::io::Write;
-        let bytes = floppa_vpn_core::diagnostics::export("test".into()).await?;
+        let bytes = floppa_vpn_core::diagnostics::Client::default()
+            .export("test")
+            .await?;
         std::fs::File::create_new(path)?.write_all(&bytes)?;
     }
     println!("STOPPED");

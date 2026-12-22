@@ -10,36 +10,24 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use tracing::info;
 
-use crate::vpn::diagnostics::{DiagnosticMode, DiagnosticStatus};
+use crate::vpn::diagnostics::{self, Client, Overview, UiEvent};
 
 #[tauri::command]
 #[specta::specta]
-pub async fn foldfin_diagnostics(
-    session: State<'_, CaptureSession>,
-    mode: Option<DiagnosticMode>,
-    clear: bool,
-) -> Result<DiagnosticStatus, String> {
-    session.foldfin_diagnostics(mode, clear).await
+pub async fn diagnostic_history(client: State<'_, Client>) -> Result<Overview, String> {
+    client.overview().await
 }
 
-/// The incident archive is independent of verbose log capture.
 #[tauri::command]
 #[specta::specta]
-pub async fn export_foldfin_report(
-    app: AppHandle,
-    session: State<'_, CaptureSession>,
-) -> Result<bool, String> {
-    let bytes = session
-        .foldfin_report(env!("CARGO_PKG_VERSION").to_owned())
-        .await?;
-    let filename = format!(
-        "foldfin-{}.tar.gz",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    );
-    super::save_archive(&app, &filename, &bytes).await
+pub async fn mark_incident(app: AppHandle) {
+    app.state::<Client>().mark().await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn report_ui_event(event: UiEvent) {
+    diagnostics::ui_event(event)
 }
 
 /// Get current diagnostic capture status.
@@ -68,17 +56,37 @@ pub async fn stop_log_capture(
     session.stop().await.map_err(|e| e.to_string())
 }
 
-/// Export latest diagnostic capture as a tar.gz archive via native save dialog.
-/// Returns `true` if saved successfully, `false` if the user cancelled.
+/// The default archive contains typed observations only. Attaching a separate
+/// sensitive text capture requires an explicit choice on each export.
 #[tauri::command]
 #[specta::specta]
-pub async fn export_logs(app: AppHandle) -> Result<bool, String> {
-    let archive = app
-        .state::<CaptureSession>()
-        .export()
-        .await
-        .map_err(|e| e.to_string())?;
-    super::save_archive(&app, &archive.filename, &archive.bytes).await
+pub async fn export_logs(
+    app: AppHandle,
+    client: State<'_, Client>,
+    include_logs: bool,
+) -> Result<bool, String> {
+    let raw = if include_logs {
+        Some(
+            app.state::<CaptureSession>()
+                .export()
+                .await
+                .map_err(|e| e.to_string())?
+                .bytes,
+        )
+    } else {
+        None
+    };
+    let bytes = client
+        .export_with_logs(env!("CARGO_PKG_VERSION"), raw)
+        .await?;
+    let filename = format!(
+        "floppa-diagnostics-{}.tar.gz",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    );
+    super::save_archive(&app, &filename, &bytes).await
 }
 
 /// Get the current log configuration.

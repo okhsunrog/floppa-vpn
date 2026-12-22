@@ -36,6 +36,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect local application history without opening a tunnel
+    Diagnostics {
+        #[command(subcommand)]
+        action: DiagnosticAction,
+    },
     /// Hold the tunnel as a system service (root; normally started by systemd, not by hand)
     ///
     /// The tunnel then outlives every client: closing the app, logging out, or never logging in
@@ -137,10 +142,73 @@ enum SettingsAction {
     },
 }
 
+#[derive(Subcommand)]
+enum DiagnosticAction {
+    /// Show recent events as JSON
+    History,
+    /// Bookmark this moment
+    Mark,
+    /// Save a private offline archive
+    Export { path: std::path::PathBuf },
+}
+
+async fn diagnostics(action: DiagnosticAction) -> Result<()> {
+    use floppa_vpn_core::diagnostics::Client;
+    #[cfg(target_os = "linux")]
+    let client = {
+        use floppa_vpn_core::client_mode::*;
+        if !matches!(probe(&system_socket()).await, ServiceAccess::Absent) {
+            let spawn: floppa_vpn_core::actor::Spawn = std::sync::Arc::new(|fut| {
+                tokio::spawn(fut);
+            });
+            Client::remote(system_remote(&spawn))
+        } else {
+            Client::default()
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let client = Client::default();
+    match action {
+        DiagnosticAction::History => println!(
+            "{}",
+            serde_json::to_string_pretty(&client.overview().await.map_err(anyhow::Error::msg)?)?
+        ),
+        DiagnosticAction::Mark => client.mark().await,
+        DiagnosticAction::Export { path } => {
+            let bytes = client
+                .export(env!("CARGO_PKG_VERSION"))
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let mut options = std::fs::OpenOptions::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.write(true).create_new(true).open(&path)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    #[cfg(target_os = "linux")]
+    let service = matches!(cli.command, Command::Service);
+    #[cfg(not(target_os = "linux"))]
+    let service = false;
+    if !service && let Ok(root) = floppa_vpn_core::config::config_dir() {
+        floppa_vpn_core::diagnostics::init(&root, floppa_vpn_core::diagnostics::Role::Cli);
+    }
+    let result = execute(cli).await;
+    floppa_vpn_core::diagnostics::shutdown();
+    result
+}
 
+async fn execute(cli: Cli) -> Result<()> {
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
 
@@ -171,6 +239,7 @@ async fn main() -> Result<()> {
     let tokens = auth::TokenSource::new(cli.token, cli.token_file);
 
     match cli.command {
+        Command::Diagnostics { action } => diagnostics(action).await?,
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Settings { action } => {
             let owner = client::reach().await?;

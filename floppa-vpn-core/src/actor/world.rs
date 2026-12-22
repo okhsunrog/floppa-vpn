@@ -124,6 +124,8 @@ pub enum FoldfinCarrier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RawStats {
+    /// Age of the most recent authenticated handshake, where the backend exposes it.
+    pub handshake_age: Option<std::time::Duration>,
     pub foldfin_carrier: Option<FoldfinCarrier>,
     pub tx_bytes: u64,
     pub rx_bytes: u64,

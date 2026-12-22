@@ -195,3 +195,20 @@ describe('useLogConfig', () => {
     expect(thrown.log.exporting.value).toBe(false)
   })
 })
+
+it('includes private logs only for the explicitly selected export', async () => {
+  const attachments: boolean[] = []
+  const { log } = harness(
+    {},
+    {
+      async exportLogs(includeLogs) {
+        attachments.push(includeLogs)
+        return { status: 'ok', data: true }
+      },
+    },
+  )
+  await log.exportLogs()
+  await log.exportLogs(true)
+  await log.exportLogs()
+  expect(attachments).toEqual([false, true, false])
+})

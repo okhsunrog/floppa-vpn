@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Foldfin · Диагностика подключения</title>
+<title>Floppa VPN · Диагностика</title>
 <style>
 *{box-sizing:border-box}
 body{background:#f2f6f5;color:#162c33;font:15px/1.5 system-ui,sans-serif;margin:0}
@@ -11,7 +11,7 @@ main{max-width:1060px;padding:24px;margin:auto}
 header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{color:#047358;font-weight:700;letter-spacing:.05em}h1,h2{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(23px,4vw,36px)}h2{font-size:18px;margin:6px 0 12px}
 p{margin:8px 0}small,footer,.note{color:#536972;font-size:13px}section,article{background:white;border-radius:15px;border:1px solid #d8e3df;padding:18px;margin-bottom:16px}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}b{font-size:23px;display:block}button,select{font:inherit;color:inherit;background:white;padding:7px 12px;border-radius:9px;border:1px solid #b4cbc2;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}b{font-size:23px;display:block}button,select{font:inherit;color:inherit;background:white;padding:7px 12px;border-radius:9px;border:1px solid #b4cbc2;cursor:pointer}
 button[aria-pressed=true]{background:#006952;color:white;border-color:#006952}
 canvas{width:100%;height:136px;display:block;touch-action:pan-y}nav{margin:16px 0}input{width:100%;accent-color:#007c60}
 .scroll{max-height:400px;overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}td,th{padding:7px 10px;border-bottom:1px solid #e7eeeb;white-space:nowrap;font-size:13px}
@@ -21,16 +21,17 @@ th{background:#edf4f1;position:sticky;top:0}tr.alert{color:#a44019}summary{curso
 </style>
 <main>
 <header>FLOPPA VPN <span id="version"></span></header>
-<h1>Диагностика Foldfin</h1>
+<h1>Диагностика приложения</h1>
+<p id="coverage" class="note"></p>
 <div class="cards" id="cards"></div>
 <section>
-<div class="row"><h2>Передача данных</h2><select aria-label="Транспорт" id="filter"><option value="">Оба транспорта</option><option>H2</option><option>H3</option></select></div>
+<div class="row"><h2>Передача данных</h2><select aria-label="Транспорт" id="filter"><option value="">Все протоколы</option><option value="wireguard">WireGuard</option><option value="amneziawg">AmneziaWG</option><option value="vless">VLESS</option><option>H2</option><option>H3</option></select></div>
 <nav><button data-sec="60">Минута</button><button data-sec="300">5 минут</button><button data-sec="900">15 минут</button><button data-sec="0" aria-pressed="true">Весь период</button></nav>
 <div id="charts"></div><input id="time" aria-label="Момент времени" type="range" min="0" value="0" max="0">
-<div id="cursor"></div><p class="note">Проведи по графику или перемещай ползунок. Время отсчитывается от запуска сборщика. Тонкие линии отмечают смену соединения. Пропуски данных не считаются нулевыми значениями.</p>
+<div id="cursor"></div><p class="note">Проведи по графику или перемещай ползунок. Время показано в часовом поясе устройства просмотра. Тонкие линии отмечают смену соединения. Пропуски данных не считаются нулевыми значениями.</p>
 </section>
-<section><div class="row"><h2>Хронология</h2><label><input style="width:auto" type="checkbox" id="issues"> Только отклонения</label></div><div class="scroll"><table><thead><tr><th>Время</th><th>Этап</th><th>Канал</th><th>Результат</th><th>Длительность</th></tr></thead><tbody id="events"></tbody></table></div>
-<p class="note">Пауза означает продолжающуюся отправку без входящего IP-трафика. Возможны односторонняя передача и внешние причины. Тайм-аут сам по себе не устанавливает причину потери связи.</p></section>
+<section><div class="row"><h2>Хронология</h2><label><input style="width:auto" type="checkbox" id="issues"> Только отклонения</label></div><div class="scroll"><table><thead><tr><th>Время</th><th>Процесс</th><th>Этап</th><th>Канал</th><th>Результат</th><th>Длительность</th></tr></thead><tbody id="events"></tbody></table></div>
+<p class="note">Пауза приёма сама по себе не доказывает обрыв связи. Тайм-аут сам по себе не устанавливает причину потери связи.</p></section>
 <section><h2>Ресурсы</h2><div class="scroll"><table><thead><tr><th>Время</th><th>CPU, % ядра</th><th>RSS, МиБ</th><th>Заряд</th><th>мА·ч</th><th>Экран</th><th>Doze</th><th>Нагрев¹</th></tr></thead><tbody id="resources"></tbody></table></div>
 <p class="note">¹ Статус Android от 0 до 6. Заряд относится ко всему устройству. CPU и память относятся к процессу туннеля. Прочерк означает отсутствие измерения.</p></section>
 <section><details><summary>Профили подключения и качество данных</summary><div id="profiles"></div></details></section>
@@ -40,10 +41,11 @@ th{background:#edf4f1;position:sticky;top:0}tr.alert{color:#a44019}summary{curso
 const data=/*DATA*/, $=id=>document.getElementById(id), s=data.summary, m=data.manifest;
 const bytes=n=>n<1024?n+' Б':n<1048576?(n/1024).toFixed(1)+' КиБ':(n/1048576).toFixed(2)+' МиБ';
 const add=(parent,tag,str='')=>{const e=document.createElement(tag);e.textContent=str;parent.append(e);return e};
-const fmt=t=>[Math.floor(t/3600000),Math.floor(t/60000)%60,Math.floor(t/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(t%1000).padStart(3,'0');
+const fmt=t=>new Date(m.first_utc_ms+t).toTimeString().slice(0,8)+'.'+String((m.first_utc_ms+t)%1000).padStart(3,'0');
+$('coverage').textContent=[new Date(m.first_utc_ms).toLocaleString(),m.includes_text_logs&&'В архив включены дополнительные текстовые логи',m.service_missing&&'История службы недоступна',m.storage_failed&&'Ошибка записи на диск',m.truncated&&'Показана часть истории',m.malformed&&'Повреждённых записей '+m.malformed,m.skipped&&'Пропуски записи '+m.skipped].filter(Boolean).join(' · ');
 const val=(x,k=1,d=1)=>x==null?'—':(x/k).toFixed(d);
 $('version').textContent=[m.platform,m.android_api,m.arch,'v'+m.app_version,m.foldfin_revision.slice(0,8)].filter(Boolean).join(' · ');
-for(const [k,v] of [['Замеров',s.samples],['RTT p95, мс',val(s.rtt_p95_us,1000)],['Восстановлений',s.recoveries],['Возможных пауз',s.possible_stalls.length]]){
+for(const [k,v] of [['Замеров',s.samples],['RTT p95, мс',val(s.rtt_p95_us,1000)],['Начато восстановлений',s.recovery_started],['Неуспешных или отменённых',s.recovery_unsuccessful],['Без результата',s.recovery_without_result],['Восстановлено',s.recovered]]){
  const c=add($('cards'),'article');add(c,'small',k);add(c,'b',v);
 }
 const metrics=[['Полезная скорость, кбит/с',[[3,'#057e60','Приём'],[2,'#4663c5','Передача']]],['RTT, мс',[[4,'#3c67b6','']]],['Повторы H2 или потери H3 за интервал',[[5,'#bc4d1b','']]],['Очередь, байты',[[6,'#7853aa','']]]];
@@ -51,7 +53,7 @@ let points=[],seconds=0;
 function draw(){
  const i=Number($('time').value),p=points[i];
  if(!p)return;
- $('cursor').textContent=fmt(p[0])+' · '+p[1]+' · ↓ '+val(p[3],1,0)+' кбит/с · ↑ '+val(p[2],1,0)+' кбит/с · RTT '+val(p[4],1,1)+' мс · Отброшено по MTU '+p[7]+' · IP ↓ '+bytes(p[9])+' · ↑ '+bytes(p[8]);
+ $('cursor').textContent=fmt(p[0])+' · '+p[1]+' · ↓ '+val(p[3],1,0)+' кбит/с · ↑ '+val(p[2],1,0)+' кбит/с · RTT '+val(p[4],1,1)+' мс'+(p[7]==null?'':' · Отброшено по MTU '+p[7])+' · ↓ '+bytes(p[9])+' · ↑ '+bytes(p[8]);
  document.querySelectorAll('canvas').forEach(canvas=>{
   const series=metrics[Number(canvas.dataset.index)][1],w=canvas.clientWidth,h=canvas.clientHeight;
   const ratio=Math.min(2,window.devicePixelRatio||1);canvas.width=w*ratio;canvas.height=h*ratio;
@@ -67,14 +69,14 @@ function draw(){
    for(const r of points){
     if(r[key]==null){last=null;continue}
     const y=h-25-(h-37)*r[key]/high;
-    if(!last||r[10]!==last[10]||r[0]-last[0]>10000){c.moveTo(x(r)-1,y);c.lineTo(x(r),y)}
+    if(!last||r[10]!==last[10]||r[0]-last[0]>3000){c.moveTo(x(r)-1,y);c.lineTo(x(r),y)}
     else c.lineTo(x(r),y);
     last=r;
    } c.stroke()
   }
   c.lineWidth=1;
-  for(const e of data.events.filter(e=>e.name==='attached'&&e.ms>=start&&e.ms<=start+span)){
-   c.fillStyle='#9daeb8';c.fillRect(x([e.ms]),5,1,h-30)
+  for(const e of data.events.filter(e=>['attached','mark','carrier_lost','rx_silence'].includes(e.name)&&e.ms>=start&&e.ms<=start+span)){
+   c.fillStyle=e.name==='mark'?'#007c60':e.name==='attached'?'#9daeb8':'#b94d20';c.fillRect(x([e.ms]),5,1,h-30)
   }
   c.fillStyle='#163c48';c.fillRect(x(p),4,1,h-25)
  })
@@ -84,7 +86,7 @@ function render(){
  points=data.chart.filter(p=>(!seconds||p[0]>=m.snapshot_ms-seconds*1000)&&(!$('filter').value||p[1]===$('filter').value));
  $('time').max=String(Math.max(0,points.length-1));$('time').value=$('time').max;
  $('time').hidden=!points.length;$('cursor').textContent='';
- if(points.length&&!points.some(r=>r[4]!=null))add($('charts'),'p','Детальных замеров нет. Для RTT, потерь и очередей подключись в режиме диагностики.').className='note';
+ if(points.length&&!points.some(r=>r[4]!=null))add($('charts'),'p','Для этого интервала нет измерений RTT.').className='note';
  if(!points.length){add($('charts'),'p','В этом интервале нет замеров. События подключения доступны ниже.');return}
  metrics.forEach(([title,series],index)=>{
   if(!points.some(r=>series.some(([k])=>r[k]!=null)))return;
@@ -100,26 +102,26 @@ function render(){
 }
 $('time').oninput=draw;$('filter').onchange=render;window.onresize=draw;
 for(const btn of document.querySelectorAll('[data-sec]'))btn.onclick=()=>{seconds=+btn.dataset.sec;for(const b of document.querySelectorAll('[data-sec]'))b.setAttribute('aria-pressed',String(b===btn));render()};
-const terms={ok:'успешно',start:'начало',observed:'замер',literal:'задан IP',ready:'адрес получен',unavailable:'недоступен',lost:'потеря связи',stop:'остановлен',replaced:'заменён',timeout:'тайм-аут',h2_faster:'H2 быстрее',h3_preferred:'предпочтение H3',only_h2:'доступен только H2',only_h3:'доступен только H3',cooldown:'после сбоя другого канала',datagram_timeout:'тайм-аут полной датаграммы',network_changed:'смена сети'};
-const names={quic_tls_h3:'QUIC и TLS',tls_h2:'TLS и HTTP/2',tcp:'TCP',attempt:'Попытка',cycle:'Цикл',resolve:'Поиск адреса',candidate:'Проверка',attached:'Подключение',carrier_lost:'Канал потерян',probe:'Проверка связи',connect_ip:'CONNECT-IP',attach:'Подключение',auto:'Автовыбор',recovery:'Восстановление',ended:'Канал завершён',prepare_socket:'Подготовка сокета',network:'Сеть',stall:'Пауза приёма',first_rx:'Первый приём',rx_silence:'Без входящего трафика'};
+const terms={up:'подключить',down:'отключить',self_exit:'Завершение процесса',complete:'завершено',incomplete:'частично',traffic:'Трафик',replaced:'заменён',owner_restart:'Новый запуск службы',signal:'Сигнал ОС',control_stream_ended:'Закрыт управляющий поток',packet_device_closed:'Закрыт локальный интерфейс',recovery_failed:'Восстановление не удалось',connection_rejected:'Повтор запрещён политикой',resumed:'Приём возобновлён',user:'Отмечено пользователем',abandoned:'Задача завершилась без результата',connected:'Подключено',idle:'Нет подключения',ok:'успешно',start:'начало',observed:'замер',literal:'задан IP',ready:'готово',unavailable:'недоступен',lost:'потеря связи',stop:'остановлен',timeout:'тайм-аут',h2_faster:'H2 быстрее',h3_preferred:'предпочтение H3',only_h2:'доступен только H2',only_h3:'доступен только H3',cooldown:'после сбоя другого канала',datagram_timeout:'тайм-аут полной датаграммы',network_changed:'смена сети'};
+const names={owner:'Владелец туннеля',service:'Служба',process:'Процесс',android_exit:'Завершение приложения',android_vpn_exit:'Завершение VPN',webview:'Интерфейс',intent:'Команда',phase:'Этап',actor:'Туннель',unwind:'Причина остановки',rollback:'Откат',mark:'Отметка',carrier_error:'Ошибка транспорта',transport:'Измерения',link:'Доступность сети',quic_tls_h3:'QUIC и TLS',tls_h2:'TLS и HTTP/2',tcp:'TCP',attempt:'Попытка',cycle:'Цикл',resolve:'Поиск адреса',candidate:'Проверка',attached:'Подключение',carrier_lost:'Канал потерян',probe:'Проверка связи',connect_ip:'CONNECT-IP',attach:'Подключение',auto:'Автовыбор',recovery:'Восстановление',ended:'Канал завершён',prepare_socket:'Подготовка сокета',network:'Сеть',stall:'Пауза приёма',first_rx:'Первый приём',rx_silence:'Без входящего трафика'};
 function timeline(){
- const list=[...data.events,...data.network.map(n=>({...n,name:'network',result:n.kind})),...s.possible_stalls.map(z=>({...z,name:'stall',result:'отправлено '+z.tx+' Б',duration_ms:z.ms-z.since_ms}))];
+ const list=data.events;
  $('events').replaceChildren();
  for(const e of list.sort((a,b)=>a.ms-b.ms)){
-  const bad=['stall','carrier_lost'].includes(e.name)||(!['network','ended','auto','rx_silence'].includes(e.name)&&!['ok','start','ready','literal','cooldown'].includes(e.result));
+  const bad=['carrier_lost','carrier_error','rx_silence'].includes(e.name)||['failed','crashed','connection_rejected','recovery_failed','abandoned','api_unavailable','js_error','vue_error','rejected_promise','anr','native_crash','signal','exception','panic','low_memory','timeout','resolve_failed','network_lost','tunnel_died','peer_silent','gap','counter_reset','unreachable','incomplete'].includes(e.result);
   if($('issues').checked&&!bad)continue;
   const tr=add($('events'),'tr');if(bad)tr.className='alert';
-  for(const x of [fmt(e.ms),names[e.name]||e.name,e.carrier||'—',terms[e.result]||e.result,e.duration_ms==null?'—':e.duration_ms+' мс'])add(tr,'td',x);
+  for(const x of [fmt(e.ms),e.source,names[e.name]||e.name,e.carrier||'—',(terms[e.result]||e.result)+(['signal','panic'].includes(e.result)?' ('+e.id+')':''),e.duration_ms==null?'—':e.duration_ms+' мс'])add(tr,'td',x);
  }
 }
 const yn=x=>x==null?'—':x?'да':'нет';
 if(!data.resources.length)add($('resources'),'tr').appendChild(document.createElement('td')).textContent='Нет замеров';
 data.resources.forEach((r,i)=>{
- const prev=data.resources[i-1],cpu=prev&&r.ms>prev.ms?100*(r.cpu_ms-prev.cpu_ms)/(r.ms-prev.ms):null;
+ const prev=data.resources[i-1],cpu=prev&&r.run===prev.run&&r.ms>prev.ms&&r.cpu_ms>=prev.cpu_ms?100*(r.cpu_ms-prev.cpu_ms)/(r.ms-prev.ms):null;
  const tr=add($('resources'),'tr');
  for(const x of [fmt(r.ms),val(cpu),val(r.rss_kib,1024),r.battery_percent==null?'—':r.battery_percent+'%',val(r.charge_uah,1000),yn(r.screen_on),yn(r.doze),r.thermal??'—'])add(tr,'td',x);
 });
-add($('profiles'),'p','Режим '+m.mode+' · Вытеснено записей '+m.evictions+' · Пропущено замеров '+m.skipped_samples);
+add($('profiles'),'p','Восстановлено '+s.recovered+' · Неуспешных или отменённых '+s.recovery_unsuccessful+' · Без результата '+s.recovery_without_result);
 add($('profiles'),'p','UTC · '+m.exported_utc+' · RTT p50 '+val(s.rtt_p50_us,1000)+' мс · Изменение RTT p95 '+val(s.rtt_change_p95_us,1000)+' мс');
 for(const p of m.profiles)add($('profiles'),'p',fmt(p.ms)+' · '+p.region+' · IPv'+p.ip_version+' · '+p.policy+' · '+p.tuning.queue+' · QUIC '+p.tuning.quic_cc);
 $('issues').onchange=timeline;render();timeline();

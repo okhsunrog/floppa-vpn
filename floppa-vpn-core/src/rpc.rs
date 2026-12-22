@@ -93,7 +93,7 @@ pub struct Published {
     pub protocol: u32,
     /// Older protocol-9 services still handle all ordinary VPN commands.
     #[serde(default)]
-    pub foldfin_reports: bool,
+    pub diagnostic_history: bool,
 }
 
 /// How long the server holds a [`VpnRpc::state_since`] call open waiting for something to change.
@@ -201,14 +201,9 @@ pub trait VpnRpc {
     /// Stop writing VPN process logs into a diagnostic capture.
     async fn stop_log_capture();
 
-    /// The recorder belongs to the process holding the tunnel, including
-    /// when no interactive client is connected.
-    async fn foldfin_diagnostics(
-        mode: Option<crate::diagnostics::DiagnosticMode>,
-        clear: bool,
-    ) -> crate::diagnostics::DiagnosticStatus;
-    /// A base64 string bounds the JSON frame overhead to 4/3 of gzip size.
-    async fn foldfin_report(app_version: String) -> Result<String, String>;
+    /// Bounded, compressed typed records. No log text or client-controlled paths.
+    async fn diagnostic_snapshot(events_only: bool) -> Result<String, String>;
+    async fn diagnostic_mark() -> Result<(), String>;
 
     /// Hand over — or take away — the credentials this device talks to the server with.
     ///
@@ -487,19 +482,7 @@ mod tests {
         }
 
         #[test]
-        fn foldfin_diagnostic_calls() {
-            use crate::diagnostics::{DiagnosticMode::*, DiagnosticStatus};
-            for mode in [None, Some(Normal), Some(Detailed), Some(Research)] {
-                assert_eq!(survives("diagnostic args", &(mode, false)), (mode, false));
-                let status = DiagnosticStatus {
-                    mode: mode.unwrap_or_default(),
-                    reconnect_required: false,
-                    events: 1,
-                    samples: 2,
-                    window_minutes: 15,
-                };
-                assert_eq!(survives("status", &status).mode, status.mode);
-            }
+        fn diagnostic_snapshot_reply() {
             for reply in [Ok(String::from("YWJj")), Err(String::from("busy"))] {
                 assert_eq!(survives("report", &reply), reply);
             }
@@ -512,7 +495,7 @@ mod tests {
                     boot: u64::MAX,
                     state: state.clone(),
                     protocol: PROTOCOL_VERSION,
-                    foldfin_reports: true,
+                    diagnostic_history: true,
                 };
                 assert_eq!(
                     &survives(&format!("Published #{i}"), &published),
@@ -536,7 +519,7 @@ mod tests {
             let published: Published =
                 serde_json::from_value(json).expect("a pre-versioning answer still decodes");
             assert_eq!(published.boot, 7);
-            assert!(!published.foldfin_reports);
+            assert!(!published.diagnostic_history);
             assert_eq!(
                 published.protocol, 0,
                 "absent means older than versioning, which is a mismatch like any other"

@@ -303,7 +303,10 @@ pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_FloppaVpnService_nativeInit<'
             std::path::Path::new(&log_dir),
             crate::logging::LogProcess::Vpn,
         );
-        std::panic::set_hook(Box::new(|info| error!("{info}")));
+        super::diagnostics::init(
+            std::path::Path::new(&data_dir),
+            super::diagnostics::Role::Vpn,
+        );
 
         // Everything the actor persists — configs, the rollback journal — goes here, which is the
         // same directory the UI process reads.
@@ -842,4 +845,41 @@ pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_FloppaVpnService_nativeResour
             thermal,
         })
     });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_ProcessHistory_nativeExit(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    at: jlong,
+    vpn: jboolean,
+    reason: jint,
+    status: jint,
+) {
+    let reason = match reason {
+        1 => "self_exit",
+        2 => "signal",
+        3 => "low_memory",
+        4 => "exception",
+        5 => "native_crash",
+        6 => "anr",
+        16 => "updated",
+        _ => "other",
+    };
+    super::diagnostics::android_exit(at as u64, vpn, reason, status);
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_ProcessHistory_nativeServiceEvent(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    kind: jint,
+) {
+    super::diagnostics::service_event(match kind {
+        1 => "created",
+        2 => "destroyed",
+        3 => "revoked",
+        4 => "system",
+        5 => "stop",
+        _ => "unknown",
+    })
 }

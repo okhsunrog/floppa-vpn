@@ -60,8 +60,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             vpn::commands::start_log_capture,
             vpn::commands::stop_log_capture,
             vpn::commands::export_logs,
-            vpn::commands::foldfin_diagnostics,
-            vpn::commands::export_foldfin_report,
+            vpn::commands::diagnostic_history,
+            vpn::commands::mark_incident,
+            vpn::commands::report_ui_event,
             vpn::commands::get_log_config,
             vpn::commands::set_log_config,
             vpn::commands::webview_log,
@@ -124,6 +125,7 @@ fn in_process_actor(
     let journal = vpn::config::config_dir()
         .ok()
         .map(|dir| vpn::rollback::Journal::new(vpn::rollback::Journal::default_path(&dir)));
+    app.manage(vpn::diagnostics::Client::default());
     app.manage(logging::capture::CaptureSession::new(
         log_dir.to_path_buf(),
         Arc::new(logging::capture::BackendRelay(backend.clone())),
@@ -250,6 +252,13 @@ pub fn run() {
                 .app_data_dir()
                 .expect("Failed to get app data dir")
                 .join("logs");
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            let history_dir = vpn::config::config_dir();
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let history_dir = app.path().app_data_dir();
+            if let Ok(root) = history_dir {
+                vpn::diagnostics::init(&root, vpn::diagnostics::Role::Ui);
+            }
             logging::init_tracing(&log_dir, logging::LogProcess::Ui);
             info!("Logging initialized.");
 
@@ -333,6 +342,7 @@ pub fn run() {
                 let remote = vpn::remote::RemoteActor::new(&dir, process, &spawn);
                 // The capture session relays the log calls to the process that writes the tunnel's
                 // logs, which is the same one holding the actor.
+                app.manage(vpn::diagnostics::Client::remote(remote.clone()));
                 app.manage(logging::capture::CaptureSession::new(
                     log_dir.clone(),
                     remote.clone(),
@@ -353,6 +363,7 @@ pub fn run() {
                 let remote = vpn::client_mode::system_remote(&spawn);
                 // Keep the capture relay on the remote owner. The Linux service logs to
                 // journald; GUI export does not currently include those journal entries.
+                app.manage(vpn::diagnostics::Client::remote(remote.clone()));
                 app.manage(logging::capture::CaptureSession::new(
                     log_dir.clone(),
                     remote.clone(),
@@ -456,6 +467,9 @@ pub fn run() {
                         Err(_) => warn!("timed out waiting for the config store to flush on exit"),
                     }
                 });
+            }
+            if matches!(event, tauri::RunEvent::Exit) {
+                vpn::diagnostics::shutdown();
             }
         },
     );

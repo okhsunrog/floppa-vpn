@@ -1,5 +1,7 @@
 # Client Logging Architecture
 
+See [application diagnostics](DIAGNOSTICS.md) for the automatic history and shared report. This page covers text logging and the optional developer attachment.
+
 ## Overview
 
 All logging flows through Rust's `tracing` crate. On Android, output goes to logcat

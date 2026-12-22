@@ -343,6 +343,7 @@ class FloppaVpnService : VpnService() {
             // Boots the actor on the first instance; refreshes the callback reference on every one.
             NetworkTransport.start(this)
             nativeInit(logDir.absolutePath, applicationInfo.dataDir)
+            ProcessHistory.nativeServiceEvent(1)
             Log.i(TAG, "the VPN process is up")
             // After the actor exists, so its first report has somewhere to land.
             watchNetwork()
@@ -383,6 +384,7 @@ class FloppaVpnService : VpnService() {
             // what that means for the tunnel; this service goes away when it says so.
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested")
+                ProcessHistory.nativeServiceEvent(5)
                 nativeRequestStop()
             }
 
@@ -427,7 +429,11 @@ class FloppaVpnService : VpnService() {
                 }
                 startVpnForeground(connected = false)
                 val params = intent?.getStringExtra(EXTRA_TUNNEL_PARAMS)
-                if (params != null) nativeAdbStart(params) else nativeSystemStart()
+                if (params != null) nativeAdbStart(params)
+                else {
+                    ProcessHistory.nativeServiceEvent(4)
+                    nativeSystemStart()
+                }
             }
         }
 
@@ -510,6 +516,7 @@ class FloppaVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        ProcessHistory.nativeServiceEvent(2)
         Log.i(TAG, "the VPN service is being destroyed")
         VpnPhaseHolder.publish(VpnPhase.Off)
         stopWatchingNetwork()
@@ -530,6 +537,7 @@ class FloppaVpnService : VpnService() {
      * decision, exactly as for a tunnel that died any other way.
      */
     override fun onRevoke() {
+        ProcessHistory.nativeServiceEvent(3)
         Log.i(TAG, "VPN consent was revoked")
         endGeneration()
         super.onRevoke()
@@ -808,7 +816,8 @@ class FloppaVpnService : VpnService() {
         val network = underlyingNetwork ?: return 2
         val subtype = runCatching {
             getSystemService(ConnectivityManager::class.java)?.getNetworkInfo(network)?.subtype
-        }.getOrNull()
+        }
+            .getOrNull()
         return when (subtype) {
             android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> 4
             android.telephony.TelephonyManager.NETWORK_TYPE_NR -> 5
@@ -832,8 +841,7 @@ class FloppaVpnService : VpnService() {
         )
     }
 
-    // Handler timers never request a wake lock. Fall back to the existing
-    // mode poll when no Foldfin measurements are requested.
+    // The same timer follows the active TUN for every engine. No wake lock.
     private val resourcePoll =
         object : Runnable {
             override fun run() {
@@ -859,10 +867,6 @@ class FloppaVpnService : VpnService() {
         }
 
     private val vpnModePoll = Runnable {
-        if (nativeResourceInterval() > 0) {
-            mainHandler.removeCallbacks(resourcePoll)
-            mainHandler.post(resourcePoll)
-        }
         reportVpnMode()
         // Rescheduled from here rather than on a repeating timer, so it stops by simply not being
         // scheduled again once the descriptor is gone.

@@ -577,7 +577,20 @@ impl TunnelActor {
                 Reconcile::Yes
             }
             Command::SetIntent { intent, reply } => {
+                let direction = match &intent {
+                    IntentRequest::Down => "down",
+                    IntentRequest::Suspend => "suspend",
+                    _ => "up",
+                };
                 let result = self.accept_intent(intent).await;
+                crate::diagnostics::note(
+                    "intent",
+                    if result.is_ok() {
+                        direction
+                    } else {
+                        "rejected"
+                    },
+                );
                 let changed = result.is_ok();
                 let _ = reply.send(result);
                 if changed {
@@ -713,6 +726,14 @@ impl TunnelActor {
                 Reconcile::No
             }
             Command::UnwindDone(report) => {
+                crate::diagnostics::note(
+                    "rollback",
+                    if report.is_clean() {
+                        "complete"
+                    } else {
+                        "incomplete"
+                    },
+                );
                 self.on_unwind_done(*report);
                 Reconcile::No
             }
@@ -772,6 +793,14 @@ impl TunnelActor {
                 }
                 floppa_net::network_changed();
                 info!(?link, "the network under the tunnel changed");
+                crate::diagnostics::note(
+                    "link",
+                    match link {
+                        Link::Online => "online",
+                        Link::Offline => "offline",
+                        Link::Unknown => "unknown",
+                    },
+                );
                 self.link = link;
                 if let Status::Up(up) = &mut self.status {
                     up.dark_since = None;
@@ -1201,6 +1230,7 @@ impl TunnelActor {
         let changed = self.status != next;
         if changed {
             info!(from = ?self.status, to = ?next, "tunnel status");
+            crate::diagnostics::transition(&self.status, &next);
             self.status = next;
         }
 
@@ -1363,6 +1393,7 @@ impl TunnelActor {
                 let backend = self.backend.clone();
                 let budget = self.policy.attempt_budget;
                 let tx = self.cmd_tx.clone();
+                let recovery = crate::diagnostics::Operation::start("recovery");
                 let task = tokio::spawn(async move {
                     tokio::select! {
                         biased;
@@ -1378,6 +1409,10 @@ impl TunnelActor {
                         Err(AttemptError::Crashed {
                             detail: "carrier recovery task failed".into(),
                         })
+                    });
+                    recovery.end(match &result {
+                        Ok(()) => "ok",
+                        Err(e) => crate::diagnostics::failure(e),
                     });
                     let _ = tx
                         .send(Command::CarrierRecovered {
@@ -1694,8 +1729,10 @@ async fn sleep_until(deadline: Option<Instant>) {
 /// many timers a frontend happens to be running — and, on mobile, so it does not stop when the
 /// webview is backgrounded and its timers are throttled.
 async fn observer(backend: Arc<dyn VpnBackend>, tx: mpsc::Sender<Command>, policy: Policy) {
+    let mut monitor = crate::diagnostics::Monitor::default();
     loop {
         let obs = backend.observe().await;
+        monitor.observe(&obs);
         // One poll in flight at a time: the next only starts after this one is delivered.
         if tx.send(Command::Observed(Box::new(obs))).await.is_err() {
             return;

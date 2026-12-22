@@ -152,10 +152,10 @@ export function useLogConfig(notify: (n: LogNotice) => void, api: LogCommands = 
     }
   }
 
-  async function exportLogs() {
+  async function exportLogs(includeLogs = false) {
     exporting.value = true
     try {
-      const result = await api.exportLogs()
+      const result = await api.exportLogs(includeLogs)
       if (result.status === 'error') {
         notify({ kind: 'export_failed' })
         return

@@ -287,6 +287,13 @@ impl GotatunTunnel {
 
         let mut stats = RawStats::default();
         for peer_stats in peers {
+            if let Some(age) = peer_stats.stats.last_handshake {
+                stats.handshake_age = Some(
+                    stats
+                        .handshake_age
+                        .map_or(age, |previous| previous.min(age)),
+                );
+            }
             stats.rx_bytes += peer_stats.stats.rx_bytes as u64;
             stats.tx_bytes += peer_stats.stats.tx_bytes as u64;
         }
@@ -402,6 +409,7 @@ impl ActiveTunnel {
             Self::Foldfin(t) => {
                 let stats = t.stats();
                 Some(RawStats {
+                    handshake_age: None,
                     foldfin_carrier: t.transport().map(|carrier| match carrier {
                         foldfin::auto::Protocol::H2 => FoldfinCarrier::H2,
                         foldfin::auto::Protocol::H3 => FoldfinCarrier::H3,
@@ -413,6 +421,7 @@ impl ActiveTunnel {
             Self::Vless(t) => {
                 let stats = t.get_stats();
                 Some(RawStats {
+                    handshake_age: None,
                     foldfin_carrier: None,
                     tx_bytes: stats.tx_bytes,
                     rx_bytes: stats.rx_bytes,

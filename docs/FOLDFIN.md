@@ -2,7 +2,7 @@
 
 The implemented API, PostgreSQL grant model and regional node are documented in
 [FOLDFIN-SERVER.md](FOLDFIN-SERVER.md), including deployment and validation limits.
-See [Foldfin diagnostics](FOLDFIN-DIAGNOSTICS.md) for local reports, service ownership and performance tests.
+See [Floppa VPN diagnostics](DIAGNOSTICS.md) for local reports, service ownership and performance tests.
 
 The client fetches Foldfin configuration during the ordinary authenticated peer sync, stores it in the existing config store, selects it as
 `Protocol::Foldfin`, and runs the shared engine through `TunnelManager` and the

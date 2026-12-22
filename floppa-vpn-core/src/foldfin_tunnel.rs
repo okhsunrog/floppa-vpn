@@ -21,7 +21,6 @@ use tokio::net::TcpSocket;
 pub(crate) struct FoldfinTunnel {
     session: Session,
     trace: Option<Arc<Attempt>>,
-    recovering_since: Option<Instant>,
     config: FoldfinVpnConfig,
     active_endpoint: String,
     selector: Option<(SocketAddr, Auto)>,
@@ -177,7 +176,6 @@ impl FoldfinTunnel {
         let mut tunnel = Self {
             session,
             trace: None,
-            recovering_since: None,
             config: config.clone(),
             active_endpoint: config.endpoint().to_owned(),
             underlay,
@@ -301,9 +299,7 @@ impl FoldfinTunnel {
     /// Let the engine classify and join the failed session, retaining the TUN
     /// and the per-endpoint cooldown. A host network change clears that history.
     pub(crate) async fn recover(&mut self) -> Result<(), BackendError> {
-        self.recovering_since.get_or_insert_with(Instant::now);
         self.note_loss();
-        diagnostics::event("recovery", "start", Duration::ZERO);
         if matches!(self.session.snapshot(), Event::CarrierLost { .. })
             && let (Some((_, selector)), Some(kind)) = (&mut self.selector, self.active.take())
         {
@@ -311,6 +307,7 @@ impl FoldfinTunnel {
             selector
                 .watch(&mut self.session, kind)
                 .await
+                .inspect_err(|e| diagnostics::note("carrier_error", diagnostics::reason(e)))
                 .map_err(connection_error)?;
         } else {
             self.session.underlay_changed().await;
@@ -370,9 +367,6 @@ impl FoldfinTunnel {
                 };
                 match result {
                     Ok(()) => {
-                        if let Some(start) = self.recovering_since.take() {
-                            diagnostics::event("recovery", "ok", start.elapsed());
-                        }
                         self.active_endpoint = config.endpoint().to_owned();
                         if host.parse::<std::net::IpAddr>().is_err() {
                             resolver.remember(&identity, ip).await;
@@ -392,12 +386,6 @@ impl FoldfinTunnel {
                 }
             }
         }
-        diagnostics::event(
-            "recovery",
-            "failed",
-            self.recovering_since
-                .map_or(Duration::ZERO, |t| t.elapsed()),
-        );
         Err(last)
     }
 
@@ -408,14 +396,7 @@ impl FoldfinTunnel {
     fn note_loss(&self) {
         if let Some(t) = &self.trace {
             // Never persist a raw engine error. It can contain a peer or URL.
-            let reason = match self.session.snapshot() {
-                Event::CarrierLost { detail } if detail.contains("H3 VPN datagram probe") => {
-                    "datagram_timeout"
-                }
-                Event::CarrierLost { detail } if detail.contains("reset by peer") => "reset",
-                Event::Closed => "closed",
-                _ => "lost",
-            };
+            let reason = loss_code(self.session.snapshot());
             t.lost(reason);
         }
     }
@@ -432,7 +413,6 @@ impl FoldfinTunnel {
     }
 
     pub(crate) async fn invalidate_carrier(&mut self) {
-        self.recovering_since.get_or_insert_with(Instant::now);
         if let Some(t) = &self.trace {
             t.lost("network_changed");
         }
@@ -520,9 +500,46 @@ impl Drop for FoldfinTunnel {
     }
 }
 
+// This engine revision only exposes a display string in Session::snapshot.
+// Map known variants to fixed codes here. Never infer a remote revocation.
+fn loss_code(event: Event) -> &'static str {
+    match event {
+        Event::CarrierLost { detail } if detail.contains("H3 VPN datagram probe") => {
+            "datagram_timeout"
+        }
+        Event::CarrierLost { detail } if detail == "protocol: CONNECT-IP control stream closed" => {
+            "control_stream_ended"
+        }
+        Event::CarrierLost { detail } if detail == "protocol: packet device closed" => {
+            "packet_device_closed"
+        }
+        Event::CarrierLost { detail } if detail.contains("reset by peer") => "reset",
+        Event::Closed => "closed",
+        _ => "lost",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_device_loss_and_remote_eof_are_distinct() {
+        for (detail, expected) in [
+            ("protocol: packet device closed", "packet_device_closed"),
+            (
+                "protocol: CONNECT-IP control stream closed",
+                "control_stream_ended",
+            ),
+            ("unknown private diagnostic text", "lost"),
+        ] {
+            assert_eq!(
+                loss_code(Event::CarrierLost {
+                    detail: detail.into()
+                }),
+                expected
+            );
+        }
+    }
     #[test]
     fn identity_authorization_and_protocol_failures_are_terminal() {
         use foldfin::error::Error;

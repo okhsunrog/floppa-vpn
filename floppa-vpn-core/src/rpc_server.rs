@@ -36,6 +36,9 @@ pub trait SessionSink: Send + Sync + 'static {
 
 #[derive(Clone)]
 struct ActorServer {
+    // Socket credentials are trusted locally and never appear in the archive.
+    peer: Option<u32>,
+    owner: Arc<std::sync::Mutex<Option<HistoryOwner>>>,
     handle: TunnelHandle,
     /// `None` where sessions are not this process's to keep. Not a no-op: a caller that asked is
     /// told so, rather than being led to believe a credential was stored somewhere it was not.
@@ -49,7 +52,27 @@ struct ActorServer {
     protocol: u32,
 }
 
+#[derive(Clone, Copy)]
+struct HistoryOwner {
+    uid: u32,
+    epoch: u64,
+    since: (u64, u64),
+}
 impl ActorServer {
+    fn history_scope(&self) -> Result<Option<(u64, u64)>, String> {
+        let peer = self.peer.ok_or("no socket credentials")?;
+        // SAFETY: geteuid takes no pointers and has no preconditions.
+        if peer == unsafe { libc::geteuid() } {
+            return Ok(None);
+        }
+        self.owner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .filter(|o| o.uid == peer)
+            .map(|o| Some(o.since))
+            .ok_or_else(|| "history belongs to another session".into())
+    }
+
     fn new(handle: TunnelHandle, session: Option<Arc<dyn SessionSink>>, protocol: u32) -> Self {
         // `RandomState` is seeded per process by the standard library: entropy with no dependency
         // and no syscall, and equality is all this value is ever used for.
@@ -60,6 +83,8 @@ impl ActorServer {
                 .finish()
         };
         Self {
+            peer: None,
+            owner: Default::default(),
             handle,
             session,
             boot,
@@ -72,7 +97,7 @@ impl ActorServer {
             boot: self.boot,
             state,
             protocol: self.protocol,
-            foldfin_reports: true,
+            diagnostic_history: true,
         }
     }
 }
@@ -128,7 +153,19 @@ impl VpnRpc for ActorServer {
         _ctx: Context,
         intent: IntentRequest,
     ) -> Result<IntentAccepted, IntentError> {
-        self.handle.set_intent(intent).await
+        let since = crate::diagnostics::cursor();
+        let result = self.handle.set_intent(intent).await;
+        if let Ok(accepted) = &result {
+            let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+            if owner.is_none_or(|o| o.epoch < accepted.epoch.0) {
+                *owner = self.peer.map(|uid| HistoryOwner {
+                    uid,
+                    epoch: accepted.epoch.0,
+                    since: owner.filter(|o| o.uid == uid).map_or(since, |o| o.since),
+                });
+            }
+        }
+        result
     }
 
     async fn await_cycle(
@@ -180,19 +217,18 @@ impl VpnRpc for ActorServer {
         let _ = crate::logging::stop_file_capture();
     }
 
-    async fn foldfin_diagnostics(
-        self,
-        _ctx: Context,
-        mode: Option<crate::diagnostics::DiagnosticMode>,
-        clear: bool,
-    ) -> crate::diagnostics::DiagnosticStatus {
-        crate::diagnostics::control(mode, clear)
+    async fn diagnostic_snapshot(self, _ctx: Context, events_only: bool) -> Result<String, String> {
+        let scope = self.history_scope()?;
+        let data = crate::diagnostics::encoded_snapshot(scope, events_only).await?;
+        if self.history_scope()? != scope {
+            return Err("history owner changed".into());
+        }
+        Ok(data)
     }
-    async fn foldfin_report(self, _ctx: Context, app_version: String) -> Result<String, String> {
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        crate::diagnostics::export(app_version)
-            .await
-            .map(|data| STANDARD.encode(data))
+    async fn diagnostic_mark(self, _ctx: Context) -> Result<(), String> {
+        self.history_scope()?;
+        crate::diagnostics::note("mark", "user");
+        Ok(())
     }
 
     async fn resume_on_boot(self, _ctx: Context) -> bool {
@@ -335,10 +371,11 @@ fn connection_handler(
 ) -> impl FnMut(tokio::net::UnixStream, tokio_util::sync::CancellationToken) + Send + 'static {
     move |stream, cancel| {
         debug!("a client connected to the actor");
+        let mut server = server.clone();
+        server.peer = stream.peer_cred().ok().map(|cred| cred.uid());
         let framed = LengthDelimitedCodec::builder().new_framed(stream);
         let transport = tarpc::serde_transport::new(framed, tokio_serde::formats::Json::default());
         let channel = tarpc::server::BaseChannel::with_defaults(transport);
-        let server = server.clone();
         tokio::spawn(async move {
             tokio::select! {
                 _ = channel.execute(server.serve()).for_each(|resp| async {
@@ -440,8 +477,7 @@ mod tests {
     #[tokio::test]
     async fn system_service_records_while_both_ui_processes_are_gone() {
         let _lock = DIAGNOSTIC_TEST.lock().await;
-        use crate::diagnostics::{self, DiagnosticMode};
-        use crate::logging::capture::LogRelay;
+        use crate::diagnostics;
         const CHILD: &str = "FLOPPA_TEST_DIAGNOSTIC_SOCKET_DIR";
         if let Some(folder) = std::env::var_os(CHILD) {
             let remote = RemoteActor::new(
@@ -450,23 +486,22 @@ mod tests {
                 &spawner(),
             );
             if std::env::var_os("FLOPPA_TEST_DIAGNOSTIC_EXPORT").is_none() {
-                remote
-                    .foldfin_diagnostics(Some(DiagnosticMode::Detailed), true)
+                remote.diagnostic_snapshot(true).await.unwrap();
+            } else {
+                diagnostics::ui_event(diagnostics::UiEvent::Ready);
+                let report = diagnostics::Client::remote(remote)
+                    .export("qa")
                     .await
                     .unwrap();
-            } else {
-                let status = remote.foldfin_diagnostics(None, false).await.unwrap();
-                assert_eq!(status.mode, DiagnosticMode::Detailed);
-                let report = remote.foldfin_report("qa".into()).await.unwrap();
                 let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(report.as_slice()));
                 let mut events = String::new();
                 for entry in tar.entries().unwrap() {
                     let mut e = entry.unwrap();
-                    if e.path().unwrap().as_ref() == std::path::Path::new("events.jsonl") {
+                    if e.path().unwrap().as_ref() == std::path::Path::new("history.jsonl") {
                         std::io::Read::read_to_string(&mut e, &mut events).unwrap();
                     }
                 }
-                assert!(events.contains("ui_absent"));
+                assert!(events.contains("ui_absent") && events.contains("webview"));
             }
             return;
         }
@@ -495,14 +530,13 @@ mod tests {
                 "child result {result:?}"
             );
         }
-        diagnostics::control(Some(DiagnosticMode::Normal), true);
         server.shutdown();
     }
     // Independent socket clients exercise the systemd and Android transport.
     #[tokio::test]
     async fn diagnostics_survive_detaching_the_ui_from_a_running_service() {
         let _lock = DIAGNOSTIC_TEST.lock().await;
-        use crate::diagnostics::{self, DiagnosticMode};
+        use base64::{Engine, engine::general_purpose::STANDARD};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(crate::rpc::SOCKET_NAME);
         let (_tx, state) = watch::channel(TunnelState::initial());
@@ -520,48 +554,54 @@ mod tests {
         };
         let ui = connect().await;
         let state = ui
-            .foldfin_diagnostics(
-                tarpc::context::current(),
-                Some(DiagnosticMode::Research),
-                true,
-            )
+            .state_since(tarpc::context::current(), 0, 0)
             .await
             .unwrap();
-        assert_eq!(state.mode, DiagnosticMode::Research);
+        assert!(state.diagnostic_history);
         drop(ui);
-        diagnostics::event("recovery", "ok", Duration::from_secs(7));
+        crate::diagnostics::note("recovery", "ok");
         let ui = connect().await;
-        let state = ui
-            .foldfin_diagnostics(tarpc::context::current(), None, false)
-            .await
-            .unwrap();
-        assert_eq!(state.mode, DiagnosticMode::Research);
-        assert!(state.events >= 1);
-        let archive = ui
-            .foldfin_report(tarpc::context::current(), "test".into())
+        let encoded = ui
+            .diagnostic_snapshot(tarpc::context::current(), false)
             .await
             .unwrap()
             .unwrap();
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let archive = STANDARD.decode(archive).unwrap();
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive.as_slice()));
-        let mut events = String::new();
-        for entry in tar.entries().unwrap() {
-            let mut entry = entry.unwrap();
-            if entry.path().unwrap().to_string_lossy() == "events.jsonl" {
-                std::io::Read::read_to_string(&mut entry, &mut events).unwrap();
-            }
-        }
-        assert!(events.contains("recovery"));
-        ui.foldfin_diagnostics(
-            tarpc::context::current(),
-            Some(DiagnosticMode::Normal),
-            true,
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let mut body = String::new();
+        std::io::Read::read_to_string(
+            &mut flate2::read::GzDecoder::new(bytes.as_slice()),
+            &mut body,
         )
-        .await
         .unwrap();
-        server.shutdown_and_unlink();
+        assert!(body.contains("recovery"));
+        server.shutdown();
     }
+
+    #[test]
+    fn client_cannot_read_another_owners_history() {
+        let mut server = ActorServer::new(
+            TunnelHandle::remote(idle_actor()),
+            None,
+            super::super::rpc::PROTOCOL_VERSION,
+        );
+        // SAFETY: geteuid has no preconditions.
+        let local = unsafe { libc::geteuid() };
+        assert!(server.history_scope().is_err());
+        let peer = local.wrapping_add(1);
+        server.peer = Some(peer);
+        assert!(server.history_scope().is_err());
+        *server.owner.lock().unwrap() = Some(HistoryOwner {
+            uid: peer,
+            epoch: 2,
+            since: (4, 5),
+        });
+        assert_eq!(server.history_scope(), Ok(Some((4, 5))));
+        server.peer = Some(local.wrapping_add(2));
+        assert!(server.history_scope().is_err());
+        server.peer = Some(local);
+        assert_eq!(server.history_scope(), Ok(None));
+    }
+
     fn spawner() -> crate::actor::Spawn {
         Arc::new(|task| {
             tokio::spawn(task);

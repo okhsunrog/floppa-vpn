@@ -63,6 +63,17 @@ pub struct AttemptCtx {
 impl AttemptCtx {
     /// Report a cosmetic sub-phase. Never a reconcile input — it only moves the label.
     async fn phase(&self, phase: AttemptPhase) {
+        crate::diagnostics::scoped(
+            self.epoch.0,
+            "phase",
+            match phase {
+                AttemptPhase::Preparing => "preparing",
+                AttemptPhase::Starting => "starting",
+                AttemptPhase::Configuring => "configuring",
+                AttemptPhase::Verifying => "verifying",
+            },
+            self.config.protocol().as_str(),
+        );
         let _ = self
             .tx
             .send(Command::AttemptProgress {
@@ -88,18 +99,22 @@ pub async fn run(ctx: AttemptCtx) {
     let epoch = ctx.epoch;
     let index = ctx.index;
 
-    let foldfin = matches!(ctx.config, ProtocolConfig::Foldfin(_));
+    let protocol = ctx.config.protocol().as_str();
+    crate::diagnostics::scoped(epoch.0, "cycle", "start", protocol);
     let start = std::time::Instant::now();
     let result = run_inner(ctx).await;
-    if foldfin {
-        let status = match &result {
-            AttemptResult::Established { .. } => "ok",
-            AttemptResult::Failed(AttemptError::ResolveFailed { .. }) => "resolve_failed",
-            AttemptResult::Failed(_) => "failed",
-            _ => "cancelled",
-        };
-        crate::diagnostics::event("cycle", status, start.elapsed());
-    }
+    let status = match &result {
+        AttemptResult::Established { .. } => "ok",
+        AttemptResult::Failed(e) => crate::diagnostics::failure(e),
+        _ => "cancelled",
+    };
+    crate::diagnostics::record(
+        epoch.0,
+        "cycle",
+        status,
+        Some(start.elapsed().as_millis() as u64),
+        Some(protocol),
+    );
 
     let _ = tx
         .send(Command::AttemptDone(Box::new(AttemptReport {
@@ -266,9 +281,7 @@ pub(super) async fn connect_candidates(
             if tried.contains(&ip) {
                 continue;
             }
-            if matches!(ctx.config, ProtocolConfig::Foldfin(_))
-                && let Some(t) = resolving.take()
-            {
+            if let Some(t) = resolving.take() {
                 crate::diagnostics::event(
                     "resolve",
                     if host.parse::<std::net::IpAddr>().is_ok() {
@@ -328,7 +341,7 @@ pub(super) async fn connect_candidates(
                     refreshed_after_failure = true;
                     candidates = resolver.refresh_for(&host, &identity);
                 } else {
-                    if matches!(ctx.config,ProtocolConfig::Foldfin(_)) && let Some(t)=resolving.take(){
+                    if let Some(t)=resolving.take(){
                         crate::diagnostics::event("resolve","failed",t.elapsed());
                     }
                     return Err(last_error);

@@ -32,6 +32,8 @@ export const nativeFetch: typeof fetch = async (input, init) => {
       } satisfies HttpRequest,
     })
     if (request.signal.aborted) throw new DOMException('Request aborted', 'AbortError')
+    if (result.status >= 400)
+      void invoke('report_ui_event', { event: 'api_rejected' }).catch(() => {})
     // Never silently replay POSTs or forward credentials to a redirect destination.
     if (result.status >= 300 && result.status < 400) throw new TypeError('Unexpected API redirect')
     const response = new Response(
@@ -47,6 +49,7 @@ export const nativeFetch: typeof fetch = async (input, init) => {
     return response
   } catch (error) {
     if (request.signal.aborted) throw new DOMException('Request aborted', 'AbortError')
+    void invoke('report_ui_event', { event: 'api_unavailable' }).catch(() => {})
     throw new TypeError(typeof error === 'string' ? error : 'Network request failed', {
       cause: error,
     })

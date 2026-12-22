@@ -91,13 +91,13 @@ export const commands = {
 	/**  Stop the active diagnostic capture and restore the previous runtime profile. */
 	stopLogCapture: () => typedError<LogCaptureStatus, string>(__TAURI_INVOKE("stop_log_capture")),
 	/**
-	 *  Export latest diagnostic capture as a tar.gz archive via native save dialog.
-	 *  Returns `true` if saved successfully, `false` if the user cancelled.
+	 *  The default archive contains typed observations only. Attaching a separate
+	 *  sensitive text capture requires an explicit choice on each export.
 	 */
-	exportLogs: () => typedError<boolean, string>(__TAURI_INVOKE("export_logs")),
-	foldfinDiagnostics: (mode: "normal" | "detailed" | "research" | null, clear: boolean) => typedError<DiagnosticStatus, string>(__TAURI_INVOKE("foldfin_diagnostics", { mode, clear })),
-	/**  The incident archive is independent of verbose log capture. */
-	exportFoldfinReport: () => typedError<boolean, string>(__TAURI_INVOKE("export_foldfin_report")),
+	exportLogs: (includeLogs: boolean) => typedError<boolean, string>(__TAURI_INVOKE("export_logs", { includeLogs })),
+	diagnosticHistory: () => typedError<Overview, string>(__TAURI_INVOKE("diagnostic_history")),
+	markIncident: () => __TAURI_INVOKE<void>("mark_incident"),
+	reportUiEvent: (event: UiEvent) => __TAURI_INVOKE<void>("report_ui_event", { event }),
 	/**  Get the current log configuration. */
 	getLogConfig: () => __TAURI_INVOKE<LogConfig>("get_log_config"),
 	/**  Apply a new log configuration. Persists to disk and propagates to VPN process. */
@@ -371,14 +371,13 @@ failures: AttemptFailure[] } |
 /**  An explicit Down reached terminal Down. */
 { outcome: "down" };
 
-export type DiagnosticMode = "normal" | "detailed" | "research";
-
-export type DiagnosticStatus = {
-	mode: DiagnosticMode,
-	reconnect_required: boolean,
-	samples: number,
-	events: number,
-	window_minutes: number,
+export type Entry = {
+	at: number | null,
+	source: Role,
+	name: string,
+	result: string,
+	protocol: string | null,
+	detail: string | null,
 };
 
 /**  The confirmed Foldfin transport for the observed carrier, never inferred from its profile. */
@@ -484,6 +483,13 @@ export type LogConfig = {
 
 export type LogProfile = "normal" | "verbose";
 
+export type Overview = {
+	events: Entry[],
+	storage_failed: boolean,
+	incomplete: boolean,
+	service_missing: boolean,
+};
+
 /**
  *  The five original status literals are preserved verbatim so the existing indicator component
  *  and its translation keys keep working. `Retrying` and `Unknown` are the additions.
@@ -533,6 +539,8 @@ export type RetryProgress = {
 	max: number | null,
 	resume_in_ms: number,
 };
+
+export type Role = "ui" | "cli" | "vpn" | "service";
 
 export type RoutingSettings = {
 	allow_lan: boolean,
@@ -868,6 +876,8 @@ export type TunnelState = {
  *  a direct read at startup and receiving the first pushed update.
  */
 export type TunnelStateChanged = TunnelState;
+
+export type UiEvent = "ready" | "js_error" | "rejected_promise" | "vue_error" | "api_unavailable" | "api_rejected";
 
 /**  Where a line the webview wrote sits against the rest of the log. */
 export type WebviewLevel = "trace" | "debug" | "info" | "warn" | "error";
