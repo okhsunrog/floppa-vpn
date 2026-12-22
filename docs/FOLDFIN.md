@@ -22,7 +22,7 @@ TLS uses rustls. The former Chrome/BoringSSL backend has been removed.
 `floppa-vpn-core`, `floppa-foldfin` and the optional transport adapter in
 `floppa-tunnel-config` use the public
 [Foldfin repository](https://github.com/okhsunrog/foldfin), pinned to a full Git
-revision (`87f068b41a6ff2f56357047382177becefdf072c`). The root workspace and standalone Tauri workspace patch `h3`,
+revision (`fcac419d77942a6ce2ca160871c18af69e7beb9d`). The root workspace and standalone Tauri workspace patch `h3`,
 `h3-datagram` and `h3-quinn` from the same revision. Update all Foldfin revisions
 and both lockfiles together. No adjacent Foldfin checkout is required.
 

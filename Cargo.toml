@@ -76,6 +76,6 @@ floppa-tunnel-config = { path = "floppa-tunnel-config" }
 [patch.crates-io]
 # One line away from crates.io 2.0.1, which is unmaintained: see third_party/proc-macro-error2/VENDORED.md.
 proc-macro-error2 = { path = "third_party/proc-macro-error2" }
-h3 = { git = "https://github.com/okhsunrog/foldfin", rev = "87f068b41a6ff2f56357047382177becefdf072c" }
-h3-datagram = { git = "https://github.com/okhsunrog/foldfin", rev = "87f068b41a6ff2f56357047382177becefdf072c" }
-h3-quinn = { git = "https://github.com/okhsunrog/foldfin", rev = "87f068b41a6ff2f56357047382177becefdf072c" }
+h3 = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }
+h3-datagram = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }
+h3-quinn = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }

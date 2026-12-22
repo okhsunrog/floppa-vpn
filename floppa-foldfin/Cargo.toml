@@ -10,7 +10,7 @@ anyhow = { workspace = true, optional = true }
 clap = { version = "4.6.7", features = ["derive"], optional = true }
 floppa-core = { version = "0.1.0", path = "../floppa-core", optional = true }
 floppa-tunnel-config = { workspace = true, features = ["foldfin"], optional = true }
-foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev = "87f068b41a6ff2f56357047382177becefdf072c", default-features = false, features = ["server"] }
+foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d", default-features = false, features = ["server"] }
 ipnet = { version = "2.12.2", features = ["serde"], optional = true }
 metrics = { workspace = true, optional = true }
 metrics-exporter-prometheus = { workspace = true, optional = true }
@@ -19,14 +19,14 @@ rustls-pemfile = "2.2.0"
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true
-sqlx = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true, features = ["tls-rustls-aws-lc-rs"] }
 tokio = { workspace = true, features = ["sync", "time"] }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
-foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "87f068b41a6ff2f56357047382177becefdf072c", default-features = false, features = ["client", "server", "h3"] }
+foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d", default-features = false, features = ["client", "server", "h3"] }
 tempfile = "3.27.0"
 
 [features]
