@@ -100,9 +100,9 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [patch.crates-io]
-h3 = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }
-h3-datagram = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }
-h3-quinn = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d" }
+h3 = { git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade" }
+h3-datagram = { git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade" }
+h3-quinn = { git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade" }
 
 [features]
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]

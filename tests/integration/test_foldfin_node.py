@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+import tarfile
 import urllib.parse
 from pathlib import Path
 
@@ -400,6 +401,7 @@ print("IPv4/IPv6 TCP and UDP echo passed")
             for directory in (owner, state):
                 run("sudo", "-n", "install", "-d", "-o", "root", "-g", "root",
                     "-m", "700", str(directory))
+            archive = output / "foldfin.tar.gz"
             actor_log = output / "actor.log"
             log = actor_log.open("w")
             files.append(log)
@@ -408,7 +410,7 @@ print("IPv4/IPv6 TCP and UDP echo passed")
                 "--mount", "--propagation", "private", "sh", "-ec",
                 'mount --bind "$1" /run/floppa-vpn; mount --bind "$2" /var/lib/floppa-vpn; shift 2; exec "$@"',
                 "sh", str(owner), str(state), "env", f"XDG_CONFIG_HOME={output}/config",
-                f"TMPDIR={output}", str(args.actor_binary.resolve()), str(actor_config),
+                f"TMPDIR={output}", str(args.actor_binary.resolve()), str(actor_config), str(archive),
             ], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             processes.append(actor)
 
@@ -450,10 +452,26 @@ print("IPv4/IPv6 TCP and UDP echo passed")
                 assert recovered[key] == first[key], key
             assert check_actor() == original
             ns(client, "nft", "delete", "table", "ip", "ff_fault")
+            # Give the new transport a full sample interval after the burst.
+            time.sleep(1.1)
             stop(actor)
             assert actor.returncode == 0 and "STOPPED" in actor_log.read_text()
             assert "floppa77" not in ns(client, "ip", "link", "show")
             assert token not in actor_log.read_text()
+            with tarfile.open(archive, "r:gz") as tar:
+                report = {entry.name: tar.extractfile(entry).read() for entry in tar}
+            assert set(report) == {"manifest.json", "summary.json", "network.jsonl",
+                                   "resources.jsonl", "transport.jsonl", "events.jsonl", "report.html"}
+            for secret in (token, "192.0.2.1", "198.19.78.2", "10.233.0.2", "fd33::2",
+                           "BEGIN CERTIFICATE", "localhost"):
+                assert not any(secret.encode() in body for body in report.values())
+            assert json.loads(report["summary.json"])["recoveries"] >= 1
+            samples = [json.loads(row) for row in report["transport.jsonl"].splitlines()]
+            for carrier in ("H2", "H3"):
+                rows = [r for r in samples if r["carrier"] == carrier and r.get("wire")]
+                assert rows and any(r["rx_packets"] > 0 and r["first_rx_ms"] is not None for r in rows)
+            assert b"/*DATA*/" not in report["report.html"]
+            print("PASS: sanitized Foldfin report with H3 and H2 samples")
             print("PASS: Floppa actor retained TUN across H3 -> H2 and rolled back")
         stop(node_process)
         if node_process.returncode != 0:

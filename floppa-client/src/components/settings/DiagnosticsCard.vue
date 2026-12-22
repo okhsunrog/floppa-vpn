@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { LogProfile } from '../../bindings'
+import FoldfinDiagnostics from './FoldfinDiagnostics.vue'
 import { useLogConfig, type LogNotice } from '../../composables/useLogConfig'
 
 const { t } = useI18n()
@@ -76,6 +77,7 @@ onMounted(load)
     </p>
 
     <div class="flex flex-col gap-4">
+      <FoldfinDiagnostics />
       <div class="flex items-center justify-between gap-4">
         <div>
           <p class="text-sm font-medium">{{ t('settings.logProfile') }}</p>

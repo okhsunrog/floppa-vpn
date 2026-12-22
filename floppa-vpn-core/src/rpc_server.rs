@@ -72,6 +72,7 @@ impl ActorServer {
             boot: self.boot,
             state,
             protocol: self.protocol,
+            foldfin_reports: true,
         }
     }
 }
@@ -177,6 +178,21 @@ impl VpnRpc for ActorServer {
 
     async fn stop_log_capture(self, _ctx: Context) {
         let _ = crate::logging::stop_file_capture();
+    }
+
+    async fn foldfin_diagnostics(
+        self,
+        _ctx: Context,
+        mode: Option<crate::diagnostics::DiagnosticMode>,
+        clear: bool,
+    ) -> crate::diagnostics::DiagnosticStatus {
+        crate::diagnostics::control(mode, clear)
+    }
+    async fn foldfin_report(self, _ctx: Context, app_version: String) -> Result<String, String> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        crate::diagnostics::export(app_version)
+            .await
+            .map(|data| STANDARD.encode(data))
     }
 
     async fn resume_on_boot(self, _ctx: Context) -> bool {
@@ -416,6 +432,136 @@ mod tests {
         }
     }
 
+    static DIAGNOSTIC_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    // Use the same pre-bound socket entry point as the Linux system service.
+    // Each UI lives in a different process, so the test would fail if a client
+    // accidentally read a local recorder on either side of the restart.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn system_service_records_while_both_ui_processes_are_gone() {
+        let _lock = DIAGNOSTIC_TEST.lock().await;
+        use crate::diagnostics::{self, DiagnosticMode};
+        use crate::logging::capture::LogRelay;
+        const CHILD: &str = "FLOPPA_TEST_DIAGNOSTIC_SOCKET_DIR";
+        if let Some(folder) = std::env::var_os(CHILD) {
+            let remote = RemoteActor::new(
+                std::path::Path::new(&folder),
+                Arc::new(AlwaysRunning(AtomicUsize::new(0))),
+                &spawner(),
+            );
+            if std::env::var_os("FLOPPA_TEST_DIAGNOSTIC_EXPORT").is_none() {
+                remote
+                    .foldfin_diagnostics(Some(DiagnosticMode::Detailed), true)
+                    .await
+                    .unwrap();
+            } else {
+                let status = remote.foldfin_diagnostics(None, false).await.unwrap();
+                assert_eq!(status.mode, DiagnosticMode::Detailed);
+                let report = remote.foldfin_report("qa".into()).await.unwrap();
+                let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(report.as_slice()));
+                let mut events = String::new();
+                for entry in tar.entries().unwrap() {
+                    let mut e = entry.unwrap();
+                    if e.path().unwrap().as_ref() == std::path::Path::new("events.jsonl") {
+                        std::io::Read::read_to_string(&mut e, &mut events).unwrap();
+                    }
+                }
+                assert!(events.contains("ui_absent"));
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let listener =
+            tokio::net::UnixListener::bind(dir.path().join(crate::rpc::SOCKET_NAME)).unwrap();
+        let (_tx, state) = watch::channel(TunnelState::initial());
+        let actor = Arc::new(FakeActor {
+            state,
+            intents: Default::default(),
+        });
+        let server = serve_on_listener(listener, TunnelHandle::remote(actor), None);
+        for export in [false, true] {
+            let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+            cmd.arg("--exact")
+                .arg("rpc_server::tests::system_service_records_while_both_ui_processes_are_gone")
+                .env(CHILD, dir.path());
+            if export {
+                diagnostics::event("ui_absent", "ok", Duration::from_millis(250));
+                cmd.env("FLOPPA_TEST_DIAGNOSTIC_EXPORT", "yes");
+            }
+            let result = cmd.kill_on_drop(true).output().await.unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "child result {result:?}"
+            );
+        }
+        diagnostics::control(Some(DiagnosticMode::Normal), true);
+        server.shutdown();
+    }
+    // Independent socket clients exercise the systemd and Android transport.
+    #[tokio::test]
+    async fn diagnostics_survive_detaching_the_ui_from_a_running_service() {
+        let _lock = DIAGNOSTIC_TEST.lock().await;
+        use crate::diagnostics::{self, DiagnosticMode};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::rpc::SOCKET_NAME);
+        let (_tx, state) = watch::channel(TunnelState::initial());
+        let actor = Arc::new(FakeActor {
+            state,
+            intents: Default::default(),
+        });
+        let server = serve(path.to_str().unwrap(), TunnelHandle::remote(actor), None).unwrap();
+        let connect = || async {
+            let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let framed = LengthDelimitedCodec::builder().new_framed(stream);
+            let transport =
+                tarpc::serde_transport::new(framed, tokio_serde::formats::Json::default());
+            crate::rpc::VpnRpcClient::new(tarpc::client::Config::default(), transport).spawn()
+        };
+        let ui = connect().await;
+        let state = ui
+            .foldfin_diagnostics(
+                tarpc::context::current(),
+                Some(DiagnosticMode::Research),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(state.mode, DiagnosticMode::Research);
+        drop(ui);
+        diagnostics::event("recovery", "ok", Duration::from_secs(7));
+        let ui = connect().await;
+        let state = ui
+            .foldfin_diagnostics(tarpc::context::current(), None, false)
+            .await
+            .unwrap();
+        assert_eq!(state.mode, DiagnosticMode::Research);
+        assert!(state.events >= 1);
+        let archive = ui
+            .foldfin_report(tarpc::context::current(), "test".into())
+            .await
+            .unwrap()
+            .unwrap();
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let archive = STANDARD.decode(archive).unwrap();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive.as_slice()));
+        let mut events = String::new();
+        for entry in tar.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            if entry.path().unwrap().to_string_lossy() == "events.jsonl" {
+                std::io::Read::read_to_string(&mut entry, &mut events).unwrap();
+            }
+        }
+        assert!(events.contains("recovery"));
+        ui.foldfin_diagnostics(
+            tarpc::context::current(),
+            Some(DiagnosticMode::Normal),
+            true,
+        )
+        .await
+        .unwrap();
+        server.shutdown_and_unlink();
+    }
     fn spawner() -> crate::actor::Spawn {
         Arc::new(|task| {
             tokio::spawn(task);

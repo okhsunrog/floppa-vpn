@@ -95,6 +95,9 @@ export const commands = {
 	 *  Returns `true` if saved successfully, `false` if the user cancelled.
 	 */
 	exportLogs: () => typedError<boolean, string>(__TAURI_INVOKE("export_logs")),
+	foldfinDiagnostics: (mode: "normal" | "detailed" | "research" | null, clear: boolean) => typedError<DiagnosticStatus, string>(__TAURI_INVOKE("foldfin_diagnostics", { mode, clear })),
+	/**  The incident archive is independent of verbose log capture. */
+	exportFoldfinReport: () => typedError<boolean, string>(__TAURI_INVOKE("export_foldfin_report")),
 	/**  Get the current log configuration. */
 	getLogConfig: () => __TAURI_INVOKE<LogConfig>("get_log_config"),
 	/**  Apply a new log configuration. Persists to disk and propagates to VPN process. */
@@ -367,6 +370,16 @@ failures: AttemptFailure[] } |
 { outcome: "cancelled" } |
 /**  An explicit Down reached terminal Down. */
 { outcome: "down" };
+
+export type DiagnosticMode = "normal" | "detailed" | "research";
+
+export type DiagnosticStatus = {
+	mode: DiagnosticMode,
+	reconnect_required: boolean,
+	samples: number,
+	events: number,
+	window_minutes: number,
+};
 
 /**  The confirmed Foldfin transport for the observed carrier, never inferred from its profile. */
 export type FoldfinCarrier = "H2" | "H3";

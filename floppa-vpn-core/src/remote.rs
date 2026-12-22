@@ -133,6 +133,7 @@ impl From<CallFailure> for ConfigError {
 }
 
 pub struct RemoteActor {
+    reports: std::sync::atomic::AtomicBool,
     client: Mutex<Option<VpnRpcClient>>,
     socket_path: PathBuf,
     state: watch::Receiver<TunnelState>,
@@ -153,6 +154,7 @@ impl RemoteActor {
         let (state_tx, state_rx) = watch::channel(TunnelState::initial());
         let remote = Arc::new(Self {
             client: Mutex::new(None),
+            reports: Default::default(),
             socket_path,
             state: state_rx,
             process,
@@ -200,10 +202,22 @@ impl RemoteActor {
             });
         }
         debug!("opened a connection to the tunnel process");
+        self.reports.store(
+            published.foldfin_reports,
+            std::sync::atomic::Ordering::Release,
+        );
         *guard = Some(client.clone());
         Ok(client)
     }
 
+    async fn check_reports(&self) -> Result<(), String> {
+        self.client().await.map_err(|e| e.to_string())?;
+        if self.reports.load(std::sync::atomic::Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err("Upgrade the tunnel service for Foldfin diagnostics".into())
+        }
+    }
     async fn drop_client(&self) {
         *self.client.lock().await = None;
     }
@@ -569,6 +583,36 @@ impl TunnelControl for RemoteActor {
 /// platforms where there is no second process at all.
 #[async_trait::async_trait]
 impl crate::logging::capture::LogRelay for RemoteActor {
+    async fn foldfin_diagnostics(
+        &self,
+        mode: Option<crate::diagnostics::DiagnosticMode>,
+        clear: bool,
+    ) -> Result<crate::diagnostics::DiagnosticStatus, String> {
+        self.check_reports().await?;
+        self.call("foldfin_diagnostics", |client| async move {
+            client
+                .foldfin_diagnostics(Self::deadline(CALL_DEADLINE), mode, clear)
+                .await
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    async fn foldfin_report(&self, version: String) -> Result<Vec<u8>, String> {
+        self.check_reports().await?;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let encoded = self
+            .call("foldfin_report", |client| async move {
+                client
+                    .foldfin_report(Self::deadline(CALL_DEADLINE), version)
+                    .await
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        STANDARD
+            .decode(encoded)
+            .map_err(|_| "Invalid report from VPN service".into())
+    }
+
     async fn set_log_config(&self, config: &crate::logging::LogConfig) {
         let config = config.clone();
         let _ = self

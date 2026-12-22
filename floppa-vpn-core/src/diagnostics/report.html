@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Foldfin · Диагностика подключения</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f2f6f5;color:#162c33;font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1060px;padding:24px;margin:auto}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{color:#047358;font-weight:700;letter-spacing:.05em}h1,h2{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(23px,4vw,36px)}h2{font-size:18px;margin:6px 0 12px}
+p{margin:8px 0}small,footer,.note{color:#536972;font-size:13px}section,article{background:white;border-radius:15px;border:1px solid #d8e3df;padding:18px;margin-bottom:16px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}b{font-size:23px;display:block}button,select{font:inherit;color:inherit;background:white;padding:7px 12px;border-radius:9px;border:1px solid #b4cbc2;cursor:pointer}
+button[aria-pressed=true]{background:#006952;color:white;border-color:#006952}
+canvas{width:100%;height:136px;display:block;touch-action:pan-y}nav{margin:16px 0}input{width:100%;accent-color:#007c60}
+.scroll{max-height:400px;overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}td,th{padding:7px 10px;border-bottom:1px solid #e7eeeb;white-space:nowrap;font-size:13px}
+th{background:#edf4f1;position:sticky;top:0}tr.alert{color:#a44019}summary{cursor:pointer;font-weight:650}
+#cursor{font-variant-numeric:tabular-nums;font-size:13px;min-height:40px}#charts div{font-size:13px;font-weight:650}
+@media(max-width:680px){main{padding:12px}.cards{grid-template-columns:repeat(2,1fr)}article,section{padding:13px}nav{gap:6px}button{padding:6px 8px}}
+</style>
+<main>
+<header>FLOPPA VPN <span id="version"></span></header>
+<h1>Диагностика Foldfin</h1>
+<div class="cards" id="cards"></div>
+<section>
+<div class="row"><h2>Передача данных</h2><select aria-label="Транспорт" id="filter"><option value="">Оба транспорта</option><option>H2</option><option>H3</option></select></div>
+<nav><button data-sec="60">Минута</button><button data-sec="300">5 минут</button><button data-sec="900">15 минут</button><button data-sec="0" aria-pressed="true">Весь период</button></nav>
+<div id="charts"></div><input id="time" aria-label="Момент времени" type="range" min="0" value="0" max="0">
+<div id="cursor"></div><p class="note">Проведи по графику или перемещай ползунок. Время отсчитывается от запуска сборщика. Тонкие линии отмечают смену соединения. Пропуски данных не считаются нулевыми значениями.</p>
+</section>
+<section><div class="row"><h2>Хронология</h2><label><input style="width:auto" type="checkbox" id="issues"> Только отклонения</label></div><div class="scroll"><table><thead><tr><th>Время</th><th>Этап</th><th>Канал</th><th>Результат</th><th>Длительность</th></tr></thead><tbody id="events"></tbody></table></div>
+<p class="note">Пауза означает продолжающуюся отправку без входящего IP-трафика. Возможны односторонняя передача и внешние причины. Тайм-аут сам по себе не устанавливает причину потери связи.</p></section>
+<section><h2>Ресурсы</h2><div class="scroll"><table><thead><tr><th>Время</th><th>CPU, % ядра</th><th>RSS, МиБ</th><th>Заряд</th><th>мА·ч</th><th>Экран</th><th>Doze</th><th>Нагрев¹</th></tr></thead><tbody id="resources"></tbody></table></div>
+<p class="note">¹ Статус Android от 0 до 6. Заряд относится ко всему устройству. CPU и память относятся к процессу туннеля. Прочерк означает отсутствие измерения.</p></section>
+<section><details><summary>Профили подключения и качество данных</summary><div id="profiles"></div></details></section>
+<footer>Локальный отчёт · Все данные внутри файла. Возврат к другим приложениям и передача файла выполняются вручную.</footer></main>
+<script>
+'use strict';
+const data=/*DATA*/, $=id=>document.getElementById(id), s=data.summary, m=data.manifest;
+const bytes=n=>n<1024?n+' Б':n<1048576?(n/1024).toFixed(1)+' КиБ':(n/1048576).toFixed(2)+' МиБ';
+const add=(parent,tag,str='')=>{const e=document.createElement(tag);e.textContent=str;parent.append(e);return e};
+const fmt=t=>[Math.floor(t/3600000),Math.floor(t/60000)%60,Math.floor(t/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(t%1000).padStart(3,'0');
+const val=(x,k=1,d=1)=>x==null?'—':(x/k).toFixed(d);
+$('version').textContent=[m.platform,m.android_api,m.arch,'v'+m.app_version,m.foldfin_revision.slice(0,8)].filter(Boolean).join(' · ');
+for(const [k,v] of [['Замеров',s.samples],['RTT p95, мс',val(s.rtt_p95_us,1000)],['Восстановлений',s.recoveries],['Возможных пауз',s.possible_stalls.length]]){
+ const c=add($('cards'),'article');add(c,'small',k);add(c,'b',v);
+}
+const metrics=[['Полезная скорость, кбит/с',[[3,'#057e60','Приём'],[2,'#4663c5','Передача']]],['RTT, мс',[[4,'#3c67b6','']]],['Повторы H2 или потери H3 за интервал',[[5,'#bc4d1b','']]],['Очередь, байты',[[6,'#7853aa','']]]];
+let points=[],seconds=0;
+function draw(){
+ const i=Number($('time').value),p=points[i];
+ if(!p)return;
+ $('cursor').textContent=fmt(p[0])+' · '+p[1]+' · ↓ '+val(p[3],1,0)+' кбит/с · ↑ '+val(p[2],1,0)+' кбит/с · RTT '+val(p[4],1,1)+' мс · Отброшено по MTU '+p[7]+' · IP ↓ '+bytes(p[9])+' · ↑ '+bytes(p[8]);
+ document.querySelectorAll('canvas').forEach(canvas=>{
+  const series=metrics[Number(canvas.dataset.index)][1],w=canvas.clientWidth,h=canvas.clientHeight;
+  const ratio=Math.min(2,window.devicePixelRatio||1);canvas.width=w*ratio;canvas.height=h*ratio;
+  const c=canvas.getContext('2d');c.scale(ratio,ratio);
+  const start=points[0][0],span=Math.max(1,points.at(-1)[0]-start);
+  const x=r=>52+(r[0]-start)/span*(w-59);
+  let high=1;for(const r of points)for(const [key] of series) high=Math.max(high,r[key]||0);
+  c.font='11px system-ui';c.fillStyle='#526674';c.strokeStyle='#e5efeb';
+  for(let j=0;j<=2;j++){const y=12+j*(h-37)/2;c.fillText((high*(2-j)/2).toLocaleString('ru',{notation:'compact'}),0,y+3);c.beginPath();c.moveTo(52,y);c.lineTo(w-7,y);c.stroke()}
+  c.fillText(fmt(start).slice(0,8),52,h-5);c.fillText(fmt(start+span).slice(0,8),w-60,h-5);
+  for(const [key,color] of series){
+   c.strokeStyle=color;c.lineWidth=1.7;c.beginPath();let last;
+   for(const r of points){
+    if(r[key]==null){last=null;continue}
+    const y=h-25-(h-37)*r[key]/high;
+    if(!last||r[10]!==last[10]||r[0]-last[0]>10000){c.moveTo(x(r)-1,y);c.lineTo(x(r),y)}
+    else c.lineTo(x(r),y);
+    last=r;
+   } c.stroke()
+  }
+  c.lineWidth=1;
+  for(const e of data.events.filter(e=>e.name==='attached'&&e.ms>=start&&e.ms<=start+span)){
+   c.fillStyle='#9daeb8';c.fillRect(x([e.ms]),5,1,h-30)
+  }
+  c.fillStyle='#163c48';c.fillRect(x(p),4,1,h-25)
+ })
+}
+function render(){
+ $('charts').replaceChildren();
+ points=data.chart.filter(p=>(!seconds||p[0]>=m.snapshot_ms-seconds*1000)&&(!$('filter').value||p[1]===$('filter').value));
+ $('time').max=String(Math.max(0,points.length-1));$('time').value=$('time').max;
+ $('time').hidden=!points.length;$('cursor').textContent='';
+ if(points.length&&!points.some(r=>r[4]!=null))add($('charts'),'p','Детальных замеров нет. Для RTT, потерь и очередей подключись в режиме диагностики.').className='note';
+ if(!points.length){add($('charts'),'p','В этом интервале нет замеров. События подключения доступны ниже.');return}
+ metrics.forEach(([title,series],index)=>{
+  if(!points.some(r=>series.some(([k])=>r[k]!=null)))return;
+  const heading=add($('charts'),'div',title+'   ');
+  for(const [,color,name] of series)if(name)add(heading,'span',' ● '+name).style.color=color;
+  const canvas=add($('charts'),'canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',title);
+  canvas.onpointermove=canvas.onpointerdown=ev=>{
+    const f=(ev.offsetX-52)/(canvas.clientWidth-59),target=points[0][0]+f*(points.at(-1)[0]-points[0][0]);
+    let l=0,r=points.length-1;while(l<r){let mid=(l+r)>>1;if(points[mid][0]<target)l=mid+1;else r=mid}
+    $('time').value=l;draw()
+  }
+ });draw()
+}
+$('time').oninput=draw;$('filter').onchange=render;window.onresize=draw;
+for(const btn of document.querySelectorAll('[data-sec]'))btn.onclick=()=>{seconds=+btn.dataset.sec;for(const b of document.querySelectorAll('[data-sec]'))b.setAttribute('aria-pressed',String(b===btn));render()};
+const terms={ok:'успешно',start:'начало',observed:'замер',literal:'задан IP',ready:'адрес получен',unavailable:'недоступен',lost:'потеря связи',stop:'остановлен',replaced:'заменён',timeout:'тайм-аут',h2_faster:'H2 быстрее',h3_preferred:'предпочтение H3',only_h2:'доступен только H2',only_h3:'доступен только H3',cooldown:'после сбоя другого канала',datagram_timeout:'тайм-аут полной датаграммы',network_changed:'смена сети'};
+const names={quic_tls_h3:'QUIC и TLS',tls_h2:'TLS и HTTP/2',tcp:'TCP',attempt:'Попытка',cycle:'Цикл',resolve:'Поиск адреса',candidate:'Проверка',attached:'Подключение',carrier_lost:'Канал потерян',probe:'Проверка связи',connect_ip:'CONNECT-IP',attach:'Подключение',auto:'Автовыбор',recovery:'Восстановление',ended:'Канал завершён',prepare_socket:'Подготовка сокета',network:'Сеть',stall:'Пауза приёма',first_rx:'Первый приём',rx_silence:'Без входящего трафика'};
+function timeline(){
+ const list=[...data.events,...data.network.map(n=>({...n,name:'network',result:n.kind})),...s.possible_stalls.map(z=>({...z,name:'stall',result:'отправлено '+z.tx+' Б',duration_ms:z.ms-z.since_ms}))];
+ $('events').replaceChildren();
+ for(const e of list.sort((a,b)=>a.ms-b.ms)){
+  const bad=['stall','carrier_lost'].includes(e.name)||(!['network','ended','auto','rx_silence'].includes(e.name)&&!['ok','start','ready','literal','cooldown'].includes(e.result));
+  if($('issues').checked&&!bad)continue;
+  const tr=add($('events'),'tr');if(bad)tr.className='alert';
+  for(const x of [fmt(e.ms),names[e.name]||e.name,e.carrier||'—',terms[e.result]||e.result,e.duration_ms==null?'—':e.duration_ms+' мс'])add(tr,'td',x);
+ }
+}
+const yn=x=>x==null?'—':x?'да':'нет';
+if(!data.resources.length)add($('resources'),'tr').appendChild(document.createElement('td')).textContent='Нет замеров';
+data.resources.forEach((r,i)=>{
+ const prev=data.resources[i-1],cpu=prev&&r.ms>prev.ms?100*(r.cpu_ms-prev.cpu_ms)/(r.ms-prev.ms):null;
+ const tr=add($('resources'),'tr');
+ for(const x of [fmt(r.ms),val(cpu),val(r.rss_kib,1024),r.battery_percent==null?'—':r.battery_percent+'%',val(r.charge_uah,1000),yn(r.screen_on),yn(r.doze),r.thermal??'—'])add(tr,'td',x);
+});
+add($('profiles'),'p','Режим '+m.mode+' · Вытеснено записей '+m.evictions+' · Пропущено замеров '+m.skipped_samples);
+add($('profiles'),'p','UTC · '+m.exported_utc+' · RTT p50 '+val(s.rtt_p50_us,1000)+' мс · Изменение RTT p95 '+val(s.rtt_change_p95_us,1000)+' мс');
+for(const p of m.profiles)add($('profiles'),'p',fmt(p.ms)+' · '+p.region+' · IPv'+p.ip_version+' · '+p.policy+' · '+p.tuning.queue+' · QUIC '+p.tuning.quic_cc);
+$('issues').onchange=timeline;render();timeline();
+</script></html>

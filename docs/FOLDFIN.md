@@ -2,6 +2,7 @@
 
 The implemented API, PostgreSQL grant model and regional node are documented in
 [FOLDFIN-SERVER.md](FOLDFIN-SERVER.md), including deployment and validation limits.
+See [Foldfin diagnostics](FOLDFIN-DIAGNOSTICS.md) for local reports, service ownership and performance tests.
 
 The client fetches Foldfin configuration during the ordinary authenticated peer sync, stores it in the existing config store, selects it as
 `Protocol::Foldfin`, and runs the shared engine through `TunnelManager` and the
@@ -22,7 +23,7 @@ TLS uses rustls. The former Chrome/BoringSSL backend has been removed.
 `floppa-vpn-core`, `floppa-foldfin` and the optional transport adapter in
 `floppa-tunnel-config` use the public
 [Foldfin repository](https://github.com/okhsunrog/foldfin), pinned to a full Git
-revision (`fcac419d77942a6ce2ca160871c18af69e7beb9d`). The root workspace and standalone Tauri workspace patch `h3`,
+revision (`b2e3fffc2aeaeb0c247fe36664c315ea862ffade`). The root workspace and standalone Tauri workspace patch `h3`,
 `h3-datagram` and `h3-quinn` from the same revision. Update all Foldfin revisions
 and both lockfiles together. No adjacent Foldfin checkout is required.
 

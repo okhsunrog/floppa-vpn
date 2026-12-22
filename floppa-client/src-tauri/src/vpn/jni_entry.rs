@@ -798,3 +798,48 @@ pub extern "system" fn Java_dev_okhsunrog_floppavpn_vpn_NetworkTransport_nativeS
 ) {
     floppa_net::android::set_network(handle as u64);
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_FloppaVpnService_nativeUnderlay(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    kind: jint,
+    metered: jboolean,
+    validated: jboolean,
+    api: jint,
+) {
+    super::diagnostics::network(kind, metered, validated, api as u32);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_FloppaVpnService_nativeResourceInterval(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    super::diagnostics::resource_interval() as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_okhsunrog_floppavpn_vpn_FloppaVpnService_nativeResources(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    cpu_ms: jlong,
+    battery_percent: jint,
+    charge_uah: jlong,
+    charging: jboolean,
+    screen_on: jboolean,
+    doze: jboolean,
+    thermal: jint,
+) {
+    runtime().spawn_blocking(move || {
+        super::diagnostics::resources(super::diagnostics::DeviceSample {
+            cpu_ms: cpu_ms as u64,
+            battery_percent,
+            charge_uah,
+            charging,
+            screen_on,
+            doze,
+            thermal,
+        })
+    });
+}

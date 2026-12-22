@@ -10,6 +10,38 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use tracing::info;
 
+use crate::vpn::diagnostics::{DiagnosticMode, DiagnosticStatus};
+
+#[tauri::command]
+#[specta::specta]
+pub async fn foldfin_diagnostics(
+    session: State<'_, CaptureSession>,
+    mode: Option<DiagnosticMode>,
+    clear: bool,
+) -> Result<DiagnosticStatus, String> {
+    session.foldfin_diagnostics(mode, clear).await
+}
+
+/// The incident archive is independent of verbose log capture.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_foldfin_report(
+    app: AppHandle,
+    session: State<'_, CaptureSession>,
+) -> Result<bool, String> {
+    let bytes = session
+        .foldfin_report(env!("CARGO_PKG_VERSION").to_owned())
+        .await?;
+    let filename = format!(
+        "foldfin-{}.tar.gz",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    );
+    super::save_archive(&app, &filename, &bytes).await
+}
+
 /// Get current diagnostic capture status.
 #[tauri::command]
 #[specta::specta]

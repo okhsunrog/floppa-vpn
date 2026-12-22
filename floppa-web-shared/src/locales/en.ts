@@ -541,6 +541,29 @@ export default {
     vlessLoadFailed: 'Failed to load VLESS config',
     vlessRegenerateFailed: 'Failed to regenerate VLESS config',
   },
+  foldfinReport: {
+    mode: 'Foldfin diagnostics mode',
+    normal: 'Normal',
+    detailed: 'Diagnostics',
+    research: 'Research',
+    normalHint:
+      'Last 15 minutes of events and payload counters. A summary every 5 seconds while connected.',
+    detailedHint:
+      'Up to 15 minutes. Latency, loss and queues every 0.5 s, device metrics every 15 s.',
+    researchHint:
+      'Up to 2 hours in memory. All transport samples and device metrics every 5 s. May increase power use.',
+    privacy:
+      'History stays in VPN memory until the process restarts. Save a local archive with report.html, without browsing history, packets or keys. Nothing is sent.',
+    reconnect: 'Reconnect the VPN to apply the change to transport sampling.',
+    unavailable: 'Diagnostics unavailable. Check the VPN service version.',
+    retry: 'Retry',
+    clear: 'Clear',
+    confirm: 'Delete Foldfin history',
+    cancel: 'Cancel',
+    history: '{events} events · {samples} samples',
+    report: 'Report a problem · Save report',
+    saved: 'Foldfin report saved',
+  },
   settings: {
     reloadSettings: 'Reload settings',
     title: 'Settings',

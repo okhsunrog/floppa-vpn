@@ -60,6 +60,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             vpn::commands::start_log_capture,
             vpn::commands::stop_log_capture,
             vpn::commands::export_logs,
+            vpn::commands::foldfin_diagnostics,
+            vpn::commands::export_foldfin_report,
             vpn::commands::get_log_config,
             vpn::commands::set_log_config,
             vpn::commands::webview_log,

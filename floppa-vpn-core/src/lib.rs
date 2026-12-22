@@ -31,6 +31,7 @@ pub mod backend;
 #[cfg(unix)]
 pub mod client_mode;
 pub mod config;
+pub mod diagnostics;
 /// What the tunnel needs from whatever hosts it. Android-only: on desktop the ladder configures
 /// the machine itself, and there is no service to ask.
 #[cfg(target_os = "android")]

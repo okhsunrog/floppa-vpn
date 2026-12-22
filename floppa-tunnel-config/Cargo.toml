@@ -13,7 +13,7 @@ foldfin = ["dep:foldfin"]
 
 [dependencies]
 base64.workspace = true
-foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "fcac419d77942a6ce2ca160871c18af69e7beb9d", version = "0.1.0", default-features = false, features = ["h3"], optional = true }
+foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade", version = "0.1.0", default-features = false, features = ["h3"], optional = true }
 gotatun = { workspace = true, optional = true }
 ipnetwork = "0.21"
 serde.workspace = true

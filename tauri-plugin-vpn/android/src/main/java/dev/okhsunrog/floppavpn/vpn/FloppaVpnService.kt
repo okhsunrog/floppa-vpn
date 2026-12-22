@@ -11,11 +11,13 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.File
@@ -207,6 +209,20 @@ class FloppaVpnService : VpnService() {
      * that is now gone.
      */
     private external fun nativeNetworkChanged(generation: Long)
+
+    private external fun nativeUnderlay(kind: Int, metered: Boolean, validated: Boolean, api: Int)
+
+    private external fun nativeResourceInterval(): Int
+
+    private external fun nativeResources(
+        cpuMs: Long,
+        battery: Int,
+        charge: Long,
+        charging: Boolean,
+        interactive: Boolean,
+        idle: Boolean,
+        thermal: Int,
+    )
 
     /**
      * The device gained or lost its network entirely — not a roam, the presence or absence of one.
@@ -472,6 +488,8 @@ class FloppaVpnService : VpnService() {
                 // the always-on queries require before they will answer at all.
                 reportVpnMode()
                 pollVpnMode()
+                mainHandler.removeCallbacks(resourcePoll)
+                mainHandler.postDelayed(resourcePoll, 2000L)
             } catch (e: Exception) {
                 // Every reason `establish()` fails is outside this app — consent revoked, another
                 // VPN holding lockdown, every selected app uninstalled — so the reason is worth
@@ -527,6 +545,7 @@ class FloppaVpnService : VpnService() {
         // and the answer is retracted to "unknown" rather than left standing, for the same reason
         // the network watch retracts.
         mainHandler.removeCallbacks(vpnModePoll)
+        mainHandler.removeCallbacks(resourcePoll)
         reportVpnMode()
         if (target != NO_GENERATION) {
             nativeServiceGone(target)
@@ -603,6 +622,14 @@ class FloppaVpnService : VpnService() {
                     mainHandler.post { onNetworkAvailable(network) }
                 }
 
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    mainHandler.post {
+                        if (underlyingNetwork == network && availableNetworks.contains(network)) {
+                            diagnosticNetwork(caps)
+                        }
+                    }
+                }
+
                 override fun onLost(network: Network) {
                     mainHandler.post { onNetworkLost(network) }
                 }
@@ -669,6 +696,11 @@ class FloppaVpnService : VpnService() {
         // this by re-firing onAvailable after every establish.
         val previous = underlyingNetwork
         underlyingNetwork = network
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)
+                ?.getNetworkCapabilities(network)
+                ?.let(::diagnosticNetwork)
+        }
 
         // Below this line is about the tunnel, and there may not be one.
         if (generation == NO_GENERATION) return
@@ -702,6 +734,7 @@ class FloppaVpnService : VpnService() {
     private fun onNetworkLost(network: Network) {
         availableNetworks.remove(network)
         if (availableNetworks.isEmpty()) {
+            nativeUnderlay(0, false, false, Build.VERSION.SDK_INT)
             Log.i(TAG, "there is no network under the tunnel any more")
             reportLink(online = false)
         }
@@ -769,7 +802,67 @@ class FloppaVpnService : VpnService() {
         mainHandler.postDelayed(vpnModePoll, VPN_MODE_POLL_MS)
     }
 
+    // Best effort only. This does not request phone-state or location access.
+    @Suppress("DEPRECATION")
+    private fun radioKind(): Int {
+        val network = underlyingNetwork ?: return 2
+        val subtype = runCatching {
+            getSystemService(ConnectivityManager::class.java)?.getNetworkInfo(network)?.subtype
+        }.getOrNull()
+        return when (subtype) {
+            android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> 4
+            android.telephony.TelephonyManager.NETWORK_TYPE_NR -> 5
+            else -> 2
+        }
+    }
+
+    private fun diagnosticNetwork(caps: NetworkCapabilities) {
+        val kind =
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 1
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> radioKind()
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+                else -> -1
+            }
+        nativeUnderlay(
+            kind,
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            Build.VERSION.SDK_INT,
+        )
+    }
+
+    // Handler timers never request a wake lock. Fall back to the existing
+    // mode poll when no Foldfin measurements are requested.
+    private val resourcePoll =
+        object : Runnable {
+            override fun run() {
+                if (tunInterface == null) return
+                val seconds = nativeResourceInterval()
+                if (seconds <= 0) return
+                runCatching {
+                    val battery = getSystemService(BatteryManager::class.java)
+                    val power = getSystemService(PowerManager::class.java) ?: return@runCatching
+                    nativeResources(
+                        android.os.Process.getElapsedCpuTime(),
+                        battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1,
+                        battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+                            ?: -1L,
+                        battery?.isCharging == true,
+                        power.isInteractive,
+                        power.isDeviceIdleMode,
+                        if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else -1,
+                    )
+                }
+                mainHandler.postDelayed(this, seconds * 1000L)
+            }
+        }
+
     private val vpnModePoll = Runnable {
+        if (nativeResourceInterval() > 0) {
+            mainHandler.removeCallbacks(resourcePoll)
+            mainHandler.post(resourcePoll)
+        }
         reportVpnMode()
         // Rescheduled from here rather than on a repeating timer, so it stops by simply not being
         // scheduled again once the descriptor is gone.

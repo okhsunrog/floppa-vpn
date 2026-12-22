@@ -88,7 +88,18 @@ pub async fn run(ctx: AttemptCtx) {
     let epoch = ctx.epoch;
     let index = ctx.index;
 
+    let foldfin = matches!(ctx.config, ProtocolConfig::Foldfin(_));
+    let start = std::time::Instant::now();
     let result = run_inner(ctx).await;
+    if foldfin {
+        let status = match &result {
+            AttemptResult::Established { .. } => "ok",
+            AttemptResult::Failed(AttemptError::ResolveFailed { .. }) => "resolve_failed",
+            AttemptResult::Failed(_) => "failed",
+            _ => "cancelled",
+        };
+        crate::diagnostics::event("cycle", status, start.elapsed());
+    }
 
     let _ = tx
         .send(Command::AttemptDone(Box::new(AttemptReport {
@@ -243,6 +254,7 @@ pub(super) async fn connect_candidates(
     #[cfg(target_os = "android")]
     let mut generations = crate::autostart::ServiceGenerations::new();
     let mut tried = Vec::new();
+    let mut resolving = Some(std::time::Instant::now());
     let mut refreshed_after_failure = false;
     let mut last_error = AttemptError::ResolveFailed {
         host: host.clone(),
@@ -253,6 +265,19 @@ pub(super) async fn connect_candidates(
         for ip in addresses {
             if tried.contains(&ip) {
                 continue;
+            }
+            if matches!(ctx.config, ProtocolConfig::Foldfin(_))
+                && let Some(t) = resolving.take()
+            {
+                crate::diagnostics::event(
+                    "resolve",
+                    if host.parse::<std::net::IpAddr>().is_ok() {
+                        "literal"
+                    } else {
+                        "ready"
+                    },
+                    t.elapsed(),
+                );
             }
             tried.push(ip);
             if ctx.cancelled() {
@@ -302,7 +327,12 @@ pub(super) async fn connect_candidates(
                 if !tried.is_empty() && !refreshed_after_failure {
                     refreshed_after_failure = true;
                     candidates = resolver.refresh_for(&host, &identity);
-                } else { return Err(last_error); }
+                } else {
+                    if matches!(ctx.config,ProtocolConfig::Foldfin(_)) && let Some(t)=resolving.take(){
+                        crate::diagnostics::event("resolve","failed",t.elapsed());
+                    }
+                    return Err(last_error);
+                }
             }
         }
     }

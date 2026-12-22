@@ -87,6 +87,17 @@ struct CaptureState {
 /// which is the whole reason this is not just a local function.
 #[async_trait::async_trait]
 pub trait LogRelay: Send + Sync {
+    async fn foldfin_diagnostics(
+        &self,
+        mode: Option<crate::diagnostics::DiagnosticMode>,
+        clear: bool,
+    ) -> Result<crate::diagnostics::DiagnosticStatus, String> {
+        Ok(crate::diagnostics::control(mode, clear))
+    }
+    async fn foldfin_report(&self, version: String) -> Result<Vec<u8>, String> {
+        crate::diagnostics::export(version).await
+    }
+
     async fn set_log_config(&self, config: &LogConfig);
     async fn start_log_capture(&self, capture_id: &str);
     async fn stop_log_capture(&self);
@@ -127,6 +138,17 @@ impl CaptureSession {
             relay,
             state: Mutex::new(CaptureState::default()),
         }
+    }
+
+    pub async fn foldfin_diagnostics(
+        &self,
+        mode: Option<crate::diagnostics::DiagnosticMode>,
+        clear: bool,
+    ) -> Result<crate::diagnostics::DiagnosticStatus, String> {
+        self.relay.foldfin_diagnostics(mode, clear).await
+    }
+    pub async fn foldfin_report(&self, version: String) -> Result<Vec<u8>, String> {
+        self.relay.foldfin_report(version).await
     }
 
     pub async fn status(&self) -> LogCaptureStatus {
