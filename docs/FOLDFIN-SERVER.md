@@ -23,6 +23,35 @@ WireGuard/AmneziaWG/VLESS still have no per-plan protocol switch; region grants 
 private-network grants remain independent. The flag is a Foldfin rollout control,
 not a general protocol allowlist.
 
+### Admin-only pilot
+
+Before registering the first node, check the active subscribers of the private
+`admin` plan, its allowed regions and any existing rows in `foldfin_nodes`.
+Every active subscriber to that plan can use the enabled nodes in those regions.
+The existing standalone Foldfin service has separate credentials and does not
+enforce Floppa plans. Use a dedicated listener for `floppa-foldfin`.
+
+After migration 0027, run the packaged `deploy/admin-pilot.sql` once with the
+deployment role. From the source checkout, use the intended Floppa database
+connection and run
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f floppa-foldfin/deploy/admin-pilot.sql
+```
+
+Stop deployment on any error. The script requires an existing private `admin`
+plan and applies the flags atomically. It **revokes existing Foldfin credentials
+on all other enabled plans in all regions**. Repeating the script preserves
+admin credentials. It leaves subscriptions and region assignments unchanged.
+The plan editor can still grant access later. Keep this step out of routine
+upgrades so future grants survive.
+
+Verify that `SELECT name FROM plans WHERE foldfin_enabled` returns only `admin`.
+Test issuance and traffic using an admin subscription, then verify refusal
+for an ordinary subscription in the same region. To stop the pilot, disable
+Foldfin on the admin plan. Stop the dedicated service too if an immediate
+cutoff is required while the node cannot reach PostgreSQL.
+
 ## Provisioning API
 
 1. Authenticate through the existing Floppa API and bind the session to an installation
