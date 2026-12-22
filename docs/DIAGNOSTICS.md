@@ -44,8 +44,12 @@ caller, the report can still contain local evidence. Look for the coverage flags
   selection, CONNECT-IP, payload and wire counters, RTT, congestion, MTU,
   retransmissions on H2 and local packet loss on H3. These loss metrics have
   different meanings. A remote control stream ending cannot identify why the
-  server closed it. The pinned engine still reports some causes as strings.
-  Only known codes cross the adapter boundary.
+  server closed it. A peer cancellation has its own code when the remote
+  supports it. The adapter reads typed carrier failure evidence before
+  detach. Local H3 discards are separate from outbound loss. The three
+  entries of `local_drops` count invalid input, queue pressure and stale
+  packets, respectively. An older sample without these values remains
+  unknown. H3 wait time counts suspended sends, excluding immediate sends.
 * Rust panic markers record the source line without message, path or stack.
   The UI records fixed codes for JS, Vue, rejected promises and failed API calls.
   Android 11 and later can supply previous exit reasons and signal numbers on

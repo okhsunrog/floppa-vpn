@@ -161,6 +161,10 @@ async fn h3_manager_recovers_and_revokes_without_recreating_device() {
     manager_lifecycle("h3_only", true, false).await;
 }
 #[tokio::test]
+async fn live_h3_eof_recovers_over_h2_with_a_failed_lookup_and_the_same_device() {
+    manager_lifecycle("auto", true, false).await;
+}
+#[tokio::test]
 async fn auto_falls_back_when_udp_is_unresponsive() {
     manager_lifecycle("auto", false, false).await;
 }
@@ -213,12 +217,38 @@ async fn exercise(transport: &str, h3: bool, discovery: bool, bench: bool) {
         })
         .unwrap();
     let server = registry.server(tls).unwrap();
+    let live_recovery = h3 && transport == "auto";
+    let fallback = server.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = listener.local_addr().unwrap();
     // Bound but unread UDP models a path blackhole, without relying on ICMP.
     let udp = std::net::UdpSocket::bind(endpoint).unwrap();
     let (shutdown, stopped) = oneshot::channel();
+    let (activate, h2_ready) = oneshot::channel();
     let server_task = tokio::spawn(async move {
+        if live_recovery {
+            // Hold H2 until H3 carries payload. Selection cannot depend on
+            // which of two localhost probes won a scheduling race.
+            let (quit, done) = oneshot::channel();
+            let tcp = tokio::spawn(async move {
+                if h2_ready.await.is_ok() {
+                    fallback
+                        .serve(listener, async {
+                            let _ = done.await;
+                        })
+                        .await
+                        .unwrap();
+                }
+            });
+            let result = server
+                .serve_h3(udp, async {
+                    let _ = stopped.await;
+                })
+                .await;
+            let _ = quit.send(());
+            tcp.await.unwrap();
+            return result;
+        }
         if h3 {
             return server
                 .serve_h3(udp, async {
@@ -236,6 +266,10 @@ async fn exercise(transport: &str, h3: bool, discovery: bool, bench: bool) {
     let mut raw: serde_json::Value =
         serde_json::from_str(&document(&endpoint.to_string(), &ca)).unwrap();
     raw["config"]["transport"] = serde_json::json!(transport);
+    if live_recovery {
+        raw["config"]["endpoints"] =
+            serde_json::json!([format!("last-known.invalid:{}", endpoint.port())]);
+    }
     if discovery {
         raw["config"]["endpoints"] = serde_json::json!([
             format!("unavailable.invalid:{}", endpoint.port()),
@@ -259,6 +293,7 @@ async fn exercise(transport: &str, h3: bool, discovery: bool, bench: bool) {
         {
             Box::pin(async move {
                 Ok(match host.as_str() {
+                    "last-known.invalid" => return Err(io::ErrorKind::NotFound.into()),
                     "unavailable.invalid" => vec!["127.0.0.2".parse().unwrap()],
                     "recovered.invalid" => {
                         vec!["127.0.0.3".parse().unwrap(), "127.0.0.1".parse().unwrap()]
@@ -351,6 +386,55 @@ async fn exercise(transport: &str, h3: bool, discovery: bool, bench: bool) {
         let _ = manager.stop().await;
         let _ = shutdown.send(());
         let _ = server_task.await;
+        return;
+    }
+    if live_recovery {
+        use floppa_vpn_core::actor::types::{CarrierHealth, FoldfinCarrier};
+        activate.send(()).unwrap();
+        drop(server_input);
+        timeout(Duration::from_secs(4), async {
+            while manager.carrier_health().await != Some(CarrierHealth::Lost) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(5), manager.recover_carrier())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            manager.get_stats().await.unwrap().foldfin_carrier,
+            Some(FoldfinCarrier::H2)
+        );
+        assert_eq!(client_drops.load(Ordering::SeqCst), 0);
+        assert_eq!(prepared_udp.load(Ordering::SeqCst), 1);
+        input.send(request.clone()).await.unwrap();
+        assert_eq!(
+            timeout(Duration::from_secs(3), recovery_output.recv())
+                .await
+                .unwrap(),
+            Some(request)
+        );
+        registry.revoke("installation-1/eu");
+        timeout(Duration::from_secs(3), async {
+            while manager.carrier_health().await != Some(CarrierHealth::Lost) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let before = prepared_tcp.load(Ordering::SeqCst);
+        assert!(matches!(
+            manager.recover_carrier().await,
+            Err(floppa_vpn_core::backend::BackendError::ConnectionRejected { .. })
+        ));
+        assert_eq!(prepared_tcp.load(Ordering::SeqCst), before);
+        assert_eq!(prepared_udp.load(Ordering::SeqCst), 1);
+        let _ = manager.stop().await;
+        assert_eq!(client_drops.load(Ordering::SeqCst), 2);
+        shutdown.send(()).unwrap();
+        server_task.await.unwrap().unwrap();
         return;
     }
     // A stale service notification cannot start recovery on this session.

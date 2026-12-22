@@ -20,7 +20,7 @@ pub(super) struct Wire {
     pub queued: u64,
     tx: u64,
     rx: u64,
-    pacing_kbps: Option<u64>,
+    pacing_kbps: Option<std::num::NonZeroU64>,
     submissions: u64,
     submit_wait_us: u64,
     max_submit_wait_us: u64,
@@ -44,9 +44,18 @@ pub(super) enum Detail {
         sent: u64,
         congestion_events: u64,
         black_holes: u64,
+        // Schema 2 archives written before the upgrade have no local counters.
+        #[serde(default)]
+        local_drops: Option<[u64; 3]>,
     },
 }
 impl Wire {
+    pub(super) fn local_drops(self) -> Option<[u64; 3]> {
+        match self.detail {
+            Detail::H2 { .. } => None,
+            Detail::H3 { local_drops, .. } => local_drops,
+        }
+    }
     pub(super) fn losses(self) -> u64 {
         match self.detail {
             Detail::H2 { retransmits, .. } => retransmits,
@@ -84,6 +93,7 @@ impl From<TransportStats> for Wire {
                 sent: sent_packets,
                 congestion_events,
                 black_holes,
+                local_drops: Some([q.h3_invalid_drops, q.h3_queue_drops, q.h3_stale_drops]),
             },
         };
         Self {
@@ -94,7 +104,7 @@ impl From<TransportStats> for Wire {
             queued: t.queued_bytes,
             tx: t.tx_bytes,
             rx: t.rx_bytes,
-            pacing_kbps: q.pacing_kbps,
+            pacing_kbps: q.pacing_kbps.and_then(std::num::NonZeroU64::new),
             submissions: q.submissions,
             submit_wait_us: q.submission_wait_us,
             max_submit_wait_us: q.max_submission_wait_us,
@@ -131,6 +141,10 @@ pub(crate) fn reason(e: &foldfin::error::Error) -> &'static str {
         H2(_) => "h2_error",
         Timeout("H3 VPN datagram probe") => "datagram_timeout",
         Timeout(_) => "timeout",
+        ControlClosed => "control_stream_ended",
+        PeerCancelled => "peer_cancelled",
+        DeviceClosed => "packet_device_closed",
+        Rejected(409) => "slot_busy",
         Rejected(401 | 403) => "authorization",
         Rejected(_) => "rejected",
         PathMtu { .. } => "mtu",

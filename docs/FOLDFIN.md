@@ -23,7 +23,7 @@ TLS uses rustls. The former Chrome/BoringSSL backend has been removed.
 `floppa-vpn-core`, `floppa-foldfin` and the optional transport adapter in
 `floppa-tunnel-config` use the public
 [Foldfin repository](https://github.com/okhsunrog/foldfin), pinned to a full Git
-revision (`b2e3fffc2aeaeb0c247fe36664c315ea862ffade`). The root workspace and standalone Tauri workspace patch `h3`,
+revision (`4fc51afc1fc2d65c9986737ba5d79e03b7abcd91`). The root workspace and standalone Tauri workspace patch `h3`,
 `h3-datagram` and `h3-quinn` from the same revision. Update all Foldfin revisions
 and both lockfiles together. No adjacent Foldfin checkout is required.
 
@@ -91,7 +91,10 @@ cooldown expires. The optional `tuning` object comes from the regional node's
 Initial connection walks the configured endpoints and their resolved address
 candidates through Floppa's shared resolver and rollback ladder. Carrier-only
 recovery refreshes DNS through its session underlay and walks configured endpoints
-and address candidates without rebuilding the device. Socket preparation is session-scoped:
+and address candidates without rebuilding the device. A lookup timeout or
+a missing DNS answer for the last connected endpoint can reuse its address
+within the same session. A permission failure or a superseded network generation
+cannot use this path. Socket preparation is session-scoped:
 `TunnelManager::start_foldfin_packets_on` takes an `Arc<dyn Underlay>` retained
 across recovery. Linux's native policy applies SO_MARK; Android captures the exact
 Java VpnService instance when its TUN descriptor arrives. Retired generations
@@ -99,6 +102,14 @@ cannot prepare new sockets, and queued network-change events naming an old
 Foldfin generation are ignored under the tunnel replacement lock. No global
 socket callback is used by Foldfin. Other protocol adapters retain their existing
 socket integration. Android system lockdown remains owned by Android.
+A peer cancellation and local packet device closure stop recovery. A clean
+transport EOF can start a new authorized request. A busy slot at the same
+logical endpoint can retry for up to 60 seconds after the first 409 during
+recovery, subject to the actor's attempt budget. A cold 409 remains terminal.
+The updated H2 heartbeat, listener retries and explicit cancellation codes
+on revocation require the updated server binary. The client remains compatible
+with older nodes but cannot recover a reason they did not send.
+
 H3 requires path capacity for a 1280-byte IP packet plus HTTP/QUIC overhead.
 The workspace and Tauri workspace patch h3/h3-datagram from Foldfin's vendor
 folder; those patches are required for CONNECT-IP and nonzero request IDs.

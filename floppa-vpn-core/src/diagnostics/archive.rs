@@ -221,6 +221,7 @@ struct Counter {
     rx: u64,
     rtt: Option<u64>,
     loss: Option<u64>,
+    receive_drops: Option<[u64; 3]>,
 }
 fn point(row: &Frame, prev: &mut BTreeMap<(u64, u64), Counter>, start: u64) -> Option<Value> {
     let (id, carrier, tx, rx, mtu, wire) = match row.data {
@@ -249,9 +250,11 @@ fn point(row: &Frame, prev: &mut BTreeMap<(u64, u64), Counter>, start: u64) -> O
         rx,
         rtt: wire.map(|w| w.rtt_us),
         loss: wire.map(|w| w.losses()),
+        receive_drops: wire.and_then(|w| w.local_drops()),
     };
     let mut speed = None;
     let mut lost = None;
+    let mut dropped = [None; 3];
     if let Some(last) = prev.insert((row.run, id), current)
         && let Some(interval) = row.elapsed_ms.checked_sub(last.elapsed)
         && (1..=3000).contains(&interval)
@@ -263,6 +266,9 @@ fn point(row: &Frame, prev: &mut BTreeMap<(u64, u64), Counter>, start: u64) -> O
             (tx - last.tx).saturating_mul(8) / interval,
             (rx - last.rx).saturating_mul(8) / interval,
         ]);
+        if let Some((a, b)) = current.receive_drops.zip(last.receive_drops) {
+            dropped = std::array::from_fn(|i| a[i].checked_sub(b[i]));
+        }
         lost = current
             .loss
             .zip(last.loss)
@@ -279,7 +285,10 @@ fn point(row: &Frame, prev: &mut BTreeMap<(u64, u64), Counter>, start: u64) -> O
         mtu,
         tx,
         rx,
-        id
+        id,
+        dropped[0],
+        dropped[1],
+        dropped[2]
     ]))
 }
 
@@ -373,6 +382,7 @@ fn build(s: Snapshot, missing: bool, app: &str, raw_logs: Option<Vec<u8>>) -> io
         "exported_utc":chrono::Utc::now().to_rfc3339(),"first_utc_ms":start,"snapshot_ms":end-start,
         "skipped":s.missed,"malformed":s.malformed,"storage_failed":s.storage_failed,"service_missing":missing,"truncated":s.truncated,
         "profiles":profiles,"time":"at = unix ms. elapsed_ms monotonic per run. UI and owner clocks are approximate. A missing tail is possible after exit.",
+        "local_drops":["invalid","queue_full","stale"],
         "units":"Traffic = engine counters. Foldfin transport = IP payload and optional wire metrics. H2 retransmissions and H3 locally sent packet losses differ."});
     append("manifest.json", &serde_json::to_vec_pretty(&manifest)?)?;
     append("summary.json", &serde_json::to_vec_pretty(&summary)?)?;
@@ -514,9 +524,50 @@ mod tests {
         let files = unpack(&bytes);
         assert!(files["history.jsonl"].contains("retransmits"));
         assert!(files["history.jsonl"].contains("black_holes"));
+        assert!(files["history.jsonl"].contains("local_drops"));
         assert!(files["history.jsonl"].contains("control_stream_ended"));
         assert!(files["report.html"].contains("H2"));
         assert!(!files.contains_key("sensitive-logs.tar.gz"));
+    }
+    #[test]
+    fn local_h3_drops_have_independent_deltas_and_unknown_legacy_samples() {
+        let wire_json = json!({"rtt_us":3000,"min_rtt_us":500,"cwnd":8192,"mtu":1400,"queued":0,
+            "tx":1000,"rx":800,"pacing_kbps":null,"submissions":12,"submit_wait_us":0,"max_submit_wait_us":0,
+            "scheduled":0,"flow_wait_us":0,"flow_drops":0,
+            "detail":{"protocol":"H3","cc":"cubic","lost":9,"sent":100,"congestion_events":1,"black_holes":0}});
+        let mut prev = BTreeMap::new();
+        let mut next = |seq, values: Option<[u64; 3]>| {
+            let mut json = wire_json.clone();
+            if let Some(v) = values {
+                json["detail"]["local_drops"] = json!(v);
+            }
+            let mut sample = event(1, seq, 2, "attached", "ok");
+            sample.data = Fact::Transport {
+                id: 2,
+                carrier: code("H3"),
+                tx: 5,
+                rx: 10,
+                tx_packets: 1,
+                rx_packets: 1,
+                mtu_drops: 0,
+                last_rx_age_ms: None,
+                wire: Some(serde_json::from_value(json).unwrap()),
+            };
+            point(&sample, &mut prev, 0).unwrap()
+        };
+        assert!(next(1, None)[11].is_null());
+        assert!(next(2, Some([1, 2, 3]))[12].is_null());
+        let row = next(3, Some([2, 6, 10]));
+        assert_eq!(
+            (
+                row[5].as_u64(),
+                row[11].as_u64(),
+                row[12].as_u64(),
+                row[13].as_u64()
+            ),
+            (Some(0), Some(1), Some(4), Some(7))
+        );
+        assert!(next(4, Some([0, 0, 0]))[13].is_null());
     }
     #[test]
     fn rate_does_not_cross_sleep_restart_or_counter_reset() {

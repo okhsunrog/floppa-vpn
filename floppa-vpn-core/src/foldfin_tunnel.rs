@@ -7,7 +7,7 @@ use crate::{
 use foldfin::{
     auto::{Auto, Protocol},
     client::Client,
-    error::Error,
+    error::{Error, LossKind},
     packet::PacketDevice,
     session::{Carrier, Event, Session},
 };
@@ -23,6 +23,8 @@ pub(crate) struct FoldfinTunnel {
     trace: Option<Arc<Attempt>>,
     config: FoldfinVpnConfig,
     active_endpoint: String,
+    last_address: SocketAddr,
+    slot_wait: Option<Instant>,
     selector: Option<(SocketAddr, Auto)>,
     active: Option<Protocol>,
     underlay: Arc<dyn crate::underlay::Underlay>,
@@ -178,13 +180,15 @@ impl FoldfinTunnel {
             trace: None,
             config: config.clone(),
             active_endpoint: config.endpoint().to_owned(),
+            last_address: endpoint,
+            slot_wait: None,
             underlay,
             selector: None,
             active: None,
             started: Instant::now(),
             last_probe: Mutex::new(None),
         };
-        if let Err(cause) = tunnel.attach(config, endpoint).await {
+        if let Err(cause) = tunnel.attach(config, endpoint, false).await {
             let _ = tunnel.session.stop().await;
             return Err(cause);
         }
@@ -195,6 +199,7 @@ impl FoldfinTunnel {
         &mut self,
         config: &FoldfinVpnConfig,
         endpoint: SocketAddr,
+        recovering: bool,
     ) -> Result<(), BackendError> {
         if let Some(old) = self.trace.take() {
             old.finish("replaced");
@@ -282,6 +287,15 @@ impl FoldfinTunnel {
         })?
         .map_err(|e| {
             trace.record("attach", diagnostics::reason(&e), started.elapsed(), None);
+            if draining_slot(
+                &e,
+                recovering && config.endpoint() == self.active_endpoint,
+                &mut self.slot_wait,
+            ) {
+                return BackendError::EndpointUnavailable {
+                    detail: "Foldfin: previous VPN slot still active".into(),
+                };
+            }
             connection_error(e)
         })?;
         trace.ready(active, session.payload_reader());
@@ -301,8 +315,12 @@ impl FoldfinTunnel {
     pub(crate) async fn recover(&mut self) -> Result<(), BackendError> {
         self.note_loss();
         if matches!(self.session.snapshot(), Event::CarrierLost { .. })
-            && let (Some((_, selector)), Some(kind)) = (&mut self.selector, self.active.take())
+            && let Some(kind) = self.active.take()
         {
+            // Fixed transport policies must join and classify the failure too.
+            // The temporary selector is never asked to dial.
+            let mut fixed = Auto::default();
+            let selector = self.selector.as_mut().map_or(&mut fixed, |(_, s)| s);
             *self.last_probe.lock().unwrap() = None;
             selector
                 .watch(&mut self.session, kind)
@@ -343,13 +361,29 @@ impl FoldfinTunnel {
                 .resolve(host.clone(), identity.clone())
                 .await
             {
-                Ok(addresses) => {
+                Ok(addresses) if !addresses.is_empty() => {
                     diagnostics::event("resolve", "ok", dns.elapsed());
                     addresses
+                }
+                Ok(_) => {
+                    diagnostics::event("resolve", "failed", dns.elapsed());
+                    continue;
                 }
                 Err(cause) if cause.kind() == std::io::ErrorKind::PermissionDenied => {
                     diagnostics::event("resolve", "permission", dns.elapsed());
                     return Err(socket_error(cause));
+                }
+                Err(cause)
+                    if config.endpoint() == self.active_endpoint
+                        && matches!(
+                            cause.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    // The previous socket address is scoped to this session.
+                    // Dial still prepares a new socket on the current underlay.
+                    diagnostics::event("resolve", "last_known", dns.elapsed());
+                    vec![self.last_address.ip()]
                 }
                 Err(cause) => {
                     diagnostics::event("resolve", "failed", dns.elapsed());
@@ -361,13 +395,15 @@ impl FoldfinTunnel {
             };
             for ip in addresses {
                 let endpoint = SocketAddr::new(ip, port);
-                let result = match self.attach(&config, endpoint).await {
+                let result = match self.attach(&config, endpoint, true).await {
                     Ok(()) => self.probe().await,
                     Err(cause) => Err(cause),
                 };
                 match result {
                     Ok(()) => {
                         self.active_endpoint = config.endpoint().to_owned();
+                        self.last_address = endpoint;
+                        self.slot_wait = None;
                         if host.parse::<std::net::IpAddr>().is_err() {
                             resolver.remember(&identity, ip).await;
                         }
@@ -395,9 +431,7 @@ impl FoldfinTunnel {
 
     fn note_loss(&self) {
         if let Some(t) = &self.trace {
-            // Never persist a raw engine error. It can contain a peer or URL.
-            let reason = loss_code(self.session.snapshot());
-            t.lost(reason);
+            t.lost(loss_code(self.session.loss_kind()));
         }
     }
     pub(crate) fn carrier_health(&self) -> crate::actor::types::CarrierHealth {
@@ -500,21 +534,29 @@ impl Drop for FoldfinTunnel {
     }
 }
 
-// This engine revision only exposes a display string in Session::snapshot.
-// Map known variants to fixed codes here. Never infer a remote revocation.
-fn loss_code(event: Event) -> &'static str {
-    match event {
-        Event::CarrierLost { detail } if detail.contains("H3 VPN datagram probe") => {
-            "datagram_timeout"
-        }
-        Event::CarrierLost { detail } if detail == "protocol: CONNECT-IP control stream closed" => {
-            "control_stream_ended"
-        }
-        Event::CarrierLost { detail } if detail == "protocol: packet device closed" => {
-            "packet_device_closed"
-        }
-        Event::CarrierLost { detail } if detail.contains("reset by peer") => "reset",
-        Event::Closed => "closed",
+// Initial conflicts remain terminal. An established static slot may outlive
+// a lost carrier by 45 seconds. Never allow an unbounded 409 retry policy.
+fn draining_slot(e: &Error, same_endpoint: bool, since: &mut Option<Instant>) -> bool {
+    same_endpoint
+        && matches!(e, Error::Rejected(409))
+        && since.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(60)
+}
+
+fn loss_code(kind: Option<LossKind>) -> &'static str {
+    use LossKind::*;
+    match kind {
+        Some(ControlClosed) => "control_stream_ended",
+        Some(PeerCancelled) => "peer_cancelled",
+        Some(DeviceClosed) => "packet_device_closed",
+        Some(DatagramTimeout) => "datagram_timeout",
+        Some(Timeout) => "timeout",
+        Some(Reset) => "reset",
+        Some(Closed) => "closed",
+        Some(PathMtu) => "mtu",
+        Some(Io) => "io",
+        Some(Protocol) => "protocol",
+        Some(Rejected) => "rejected",
+        Some(Tls) => "tls",
         _ => "lost",
     }
 }
@@ -523,22 +565,27 @@ fn loss_code(event: Event) -> &'static str {
 mod tests {
     use super::*;
     #[test]
-    fn local_device_loss_and_remote_eof_are_distinct() {
-        for (detail, expected) in [
-            ("protocol: packet device closed", "packet_device_closed"),
-            (
-                "protocol: CONNECT-IP control stream closed",
-                "control_stream_ended",
-            ),
-            ("unknown private diagnostic text", "lost"),
-        ] {
-            assert_eq!(
-                loss_code(Event::CarrierLost {
-                    detail: detail.into()
-                }),
-                expected
-            );
-        }
+    fn loss_does_not_require_parsing_the_error_message() {
+        assert_eq!(
+            loss_code(Some(LossKind::ControlClosed)),
+            "control_stream_ended"
+        );
+        assert_eq!(loss_code(Some(LossKind::PeerCancelled)), "peer_cancelled");
+        assert_eq!(
+            loss_code(Some(LossKind::DeviceClosed)),
+            "packet_device_closed"
+        );
+        assert_eq!(loss_code(None), "lost");
+    }
+    #[test]
+    fn a_busy_slot_only_retries_within_a_limited_recovery_window() {
+        let mut start = None;
+        assert!(!draining_slot(&Error::Rejected(409), false, &mut start));
+        assert!(!draining_slot(&Error::Rejected(403), true, &mut start));
+        assert!(start.is_none());
+        assert!(draining_slot(&Error::Rejected(409), true, &mut start));
+        start = Some(Instant::now() - Duration::from_secs(61));
+        assert!(!draining_slot(&Error::Rejected(409), true, &mut start));
     }
     #[test]
     fn identity_authorization_and_protocol_failures_are_terminal() {

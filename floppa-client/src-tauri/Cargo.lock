@@ -1721,7 +1721,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 [[package]]
 name = "foldfin"
 version = "0.1.0"
-source = "git+https://github.com/okhsunrog/foldfin?rev=b2e3fffc2aeaeb0c247fe36664c315ea862ffade#b2e3fffc2aeaeb0c247fe36664c315ea862ffade"
+source = "git+https://github.com/okhsunrog/foldfin?rev=4fc51afc1fc2d65c9986737ba5d79e03b7abcd91#4fc51afc1fc2d65c9986737ba5d79e03b7abcd91"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2254,7 +2254,7 @@ dependencies = [
 [[package]]
 name = "h3"
 version = "0.0.8"
-source = "git+https://github.com/okhsunrog/foldfin?rev=b2e3fffc2aeaeb0c247fe36664c315ea862ffade#b2e3fffc2aeaeb0c247fe36664c315ea862ffade"
+source = "git+https://github.com/okhsunrog/foldfin?rev=4fc51afc1fc2d65c9986737ba5d79e03b7abcd91#4fc51afc1fc2d65c9986737ba5d79e03b7abcd91"
 dependencies = [
  "bytes",
  "fastrand",
@@ -2267,7 +2267,7 @@ dependencies = [
 [[package]]
 name = "h3-datagram"
 version = "0.0.2"
-source = "git+https://github.com/okhsunrog/foldfin?rev=b2e3fffc2aeaeb0c247fe36664c315ea862ffade#b2e3fffc2aeaeb0c247fe36664c315ea862ffade"
+source = "git+https://github.com/okhsunrog/foldfin?rev=4fc51afc1fc2d65c9986737ba5d79e03b7abcd91#4fc51afc1fc2d65c9986737ba5d79e03b7abcd91"
 dependencies = [
  "bytes",
  "h3",
@@ -2277,7 +2277,7 @@ dependencies = [
 [[package]]
 name = "h3-quinn"
 version = "0.0.10"
-source = "git+https://github.com/okhsunrog/foldfin?rev=b2e3fffc2aeaeb0c247fe36664c315ea862ffade#b2e3fffc2aeaeb0c247fe36664c315ea862ffade"
+source = "git+https://github.com/okhsunrog/foldfin?rev=4fc51afc1fc2d65c9986737ba5d79e03b7abcd91#4fc51afc1fc2d65c9986737ba5d79e03b7abcd91"
 dependencies = [
  "bytes",
  "futures",

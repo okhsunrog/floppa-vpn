@@ -34,7 +34,7 @@ specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 tokio-serde = { version = "0.9.0", features = ["json"] }
 floppa-net = { version = "0.1.0", path = "../floppa-net" }
 sha2.workspace = true
-foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade", default-features = false, features = ["client", "h3"] }
+foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev = "4fc51afc1fc2d65c9986737ba5d79e03b7abcd91", default-features = false, features = ["client", "h3"] }
 ipnet = { version = "2.12.2", features = ["serde"] }
 getrandom = "0.4.3"
 
@@ -72,7 +72,7 @@ tarpc = { version = "0.38.0", features = ["serde-transport", "tokio1", "unix"] }
 
 [dev-dependencies]
 floppa-foldfin = { path = "../floppa-foldfin" }
-foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "b2e3fffc2aeaeb0c247fe36664c315ea862ffade", default-features = false, features = ["client", "server"] }
+foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "4fc51afc1fc2d65c9986737ba5d79e03b7abcd91", default-features = false, features = ["client", "server"] }
 rustls-pemfile = "2.2.0"
 specta-serde = "0.0.12"
 specta-typescript = "0.0.12"
