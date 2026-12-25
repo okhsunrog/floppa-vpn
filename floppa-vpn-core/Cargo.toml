@@ -36,7 +36,6 @@ floppa-net = { version = "0.1.0", path = "../floppa-net" }
 sha2.workspace = true
 foldfin = { version = "0.1.0", git = "https://github.com/okhsunrog/foldfin", rev = "4fc51afc1fc2d65c9986737ba5d79e03b7abcd91", default-features = false, features = ["client", "h3"] }
 ipnet = { version = "2.12.2", features = ["serde"] }
-getrandom = "0.4.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Only for `geteuid`: whether the helper needs polkit or can just be run.
@@ -79,6 +78,7 @@ tarpc = { version = "0.38.0", features = ["serde-transport", "tokio1", "unix"] }
 [dev-dependencies]
 floppa-foldfin = { path = "../floppa-foldfin" }
 foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "4fc51afc1fc2d65c9986737ba5d79e03b7abcd91", default-features = false, features = ["client", "server"] }
+getrandom = "0.4.3"
 rcgen = "0.14.11"
 rustc-hash = "2.1.1"
 rustls-pemfile = "2.2.0"
