@@ -1,15 +1,28 @@
 # macOS
 
-The command-line client runs tunnels on macOS (Apple Silicon). There is no service and no app yet.
+The command-line client runs tunnels on macOS (Apple Silicon), held by a launchd service. There is
+no app yet.
 
 ```bash
 cargo build --release -p floppa
+sudo target/release/floppa service install   # once, and again after an update
 target/release/floppa login
-sudo target/release/floppa connect      # holds the tunnel until Ctrl+C
+target/release/floppa connect                # no sudo; the tunnel outlives the command
 ```
 
-`sudo` because only root can create a `utun` interface, and there is no persistent device a helper
-could prepare in advance as on Linux.
+`floppa service install` copies the binary to `/Library/PrivilegedHelperTools`, where only root can
+change it, and has launchd run it from `/Library/LaunchDaemons/dev.okhsunrog.floppa-vpn.plist`. It
+creates the `floppa` group and adds the person who ran `sudo` to it: members may drive the tunnel,
+nobody else may. `floppa service uninstall` removes all of that and leaves the configs and logs.
+
+The service runs all the time rather than being started by its socket. So `floppa autostart on` needs
+nothing else to bring the last connection back at boot. Killed or updated, the service restores the
+tunnel that was up; a tunnel that was turned off stays off. Logs are a file a day, for a week, in
+`/var/log/floppa-vpn`.
+
+Without the service, `sudo floppa connect` holds a tunnel until Ctrl+C. `sudo`, because only root can
+create a `utun` interface, and there is no persistent device a helper could prepare in advance as on
+Linux.
 
 ## How it differs from the other desktops
 
@@ -29,14 +42,14 @@ Foldfin and destination exclusions are not implemented here.
 
 `.github/workflows/macos.yml` runs `tests/macos/tunnel.py` on a macOS runner: AmneziaWG and VLESS
 carry traffic, system DNS goes through the tunnel, everything is put back on disconnect, after a
-`kill -9` and after the network disappears. The far end is
+`kill -9` and after the network disappears. Then the service: installed, used without `sudo`, refused
+to an outsider, killed, updated in place and removed. The far end is
 `floppa-vpn-core/examples/tunnel_test_server.rs` on loopback.
 
 A loopback server needs no host route, so that route is checked by its own test and **not yet with
-a tunnel to a remote server**. Also unchecked: sleep and wake, moving between Wi-Fi networks, IPv6,
-and living beside a corporate VPN. Those need a real machine.
+a tunnel to a remote server**. Also unchecked: connecting at boot, sleep and wake, moving between
+Wi-Fi networks, IPv6, and living beside a corporate VPN. Those need a real machine.
 
 ## Next
 
-1. `floppa service` under launchd, so that `sudo` is needed once, at installation.
-2. The app as a client of that service, and an installer.
+The app as a client of the service, and an installer.

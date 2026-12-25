@@ -61,8 +61,9 @@ Coordination: server writes peer `sync_status = 'pending_add'` → DB trigger fi
 
 **Desktop (Linux/Windows):** Single process. `VpnBackend` trait → gotatun (Mullvad's Rust WireGuard, AmneziaWG fork) or shoes-lite (VLESS). `Platform` trait handles routes/DNS/TUN. Graceful cleanup on exit via `RunEvent::Exit` in `lib.rs`.
 
-**macOS** (command-line client only, `docs/MACOS.md`): the owner is root and keeps its state in
-`/var/db/floppa-vpn`; the interface is a fixed `utun770` (`InterfaceName` accepts `utun<N>` there and
+**macOS** (command-line client only, `docs/MACOS.md`): `floppa service` runs under launchd
+(`floppa service install`, `floppa/src/launchd.rs`), always on and binding its own socket; the owner
+is root and keeps its state in `/var/db/floppa-vpn`; the interface is a fixed `utun770` (`InterfaceName` accepts `utun<N>` there and
 `floppa<N>` elsewhere); routes go through a routing socket and DNS through the system configuration
 store. `.github/workflows/macos.yml` runs real tunnels on a runner.
 

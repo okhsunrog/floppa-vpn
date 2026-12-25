@@ -1,9 +1,8 @@
 name: macOS
 
-# Apart from ci.yml so that work on the `macos` branch is checked without running everything else.
 on:
   push:
-    branches: [main, macos]
+    branches: [main]
   pull_request:
     branches: [main]
 
