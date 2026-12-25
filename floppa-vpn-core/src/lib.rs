@@ -37,7 +37,7 @@ pub mod diagnostics;
 #[cfg(target_os = "android")]
 pub mod host;
 pub mod logging;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod network;
 pub mod ownership;
 pub mod platform;
@@ -82,5 +82,7 @@ mod runtime_intent;
 
 pub mod foldfin_config;
 mod foldfin_tunnel;
+#[cfg(target_os = "macos")]
+mod macos_state;
 #[cfg(target_os = "windows")]
 mod windows_recovery;

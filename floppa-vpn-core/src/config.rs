@@ -5,17 +5,17 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use tracing::{info, warn};
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const KEYRING_SERVICE: &str = "floppa-vpn";
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const KEYRING_ENTRY: &str = "vpn-config";
 /// The keyring entry releases before 0.5.1 wrote. Nothing reads it any more; logout still
 /// clears it so an install that upgraded through 0.5.1 does not keep a stale key around.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const LEGACY_KEYRING_ENTRY: &str = "wg-config";
 const CONFIG_FILENAME: &str = "vpn-config.json";
 /// What the keyring is called when a stored shape is reported.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const KEYRING_SOURCE: &str = "the OS keyring";
 
 /// Tauri app config dir, set once at startup
@@ -34,7 +34,7 @@ pub fn init_config_dir(path: PathBuf) {
 /// task that acts on it runs far from whoever knows the answer, and threading a flag from
 /// `Deployment` down through the store's write queue would carry it past a dozen places that have
 /// no opinion about it.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 static KEYRING_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Keep the configs in a `0600` file and never reach for the OS keyring.
@@ -46,13 +46,13 @@ static KEYRING_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// logic that normally moves a file into the keyring has nowhere to move it to.
 ///
 /// Call it before the actor is spawned; after that the store is already reading.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn use_file_storage_only() {
     KEYRING_ALLOWED.store(false, std::sync::atomic::Ordering::Relaxed);
     info!("configs will be kept in a file; this process has no keyring to use");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn keyring_allowed() -> bool {
     KEYRING_ALLOWED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -64,6 +64,12 @@ pub fn config_dir() -> Result<PathBuf, String> {
 
 /// Get the config directory for the app
 fn get_config_dir() -> Result<PathBuf, String> {
+    // A tunnel owner on macOS is root, and shares one directory whoever ran `sudo`.
+    #[cfg(target_os = "macos")]
+    if crate::platform::macos::is_root() {
+        return crate::macos_state::state_dir()
+            .map_err(|e| format!("Failed to open the state directory: {e}"));
+    }
     let config_dir = APP_CONFIG_DIR
         .get()
         .cloned()
@@ -101,11 +107,11 @@ fn get_config_dir() -> Result<PathBuf, String> {
 /// Where the configs live.
 ///
 /// Desktop prefers the keyring; the file is the fallback for when the keyring is unavailable and
-/// the only storage on Android. The two must not silently coexist: a plaintext copy of the private
+/// the only storage on Android and macOS. The two must not silently coexist: a plaintext copy of the private
 /// keys left behind by a single keyring outage used to survive every later successful keyring save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Storage {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Keyring,
     File,
 }
@@ -130,7 +136,7 @@ struct StoredConfigs {
 /// A copy of the configs, from wherever it was read.
 struct Loaded {
     /// Only compared on desktop, where there are two storages to choose between.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
+    #[cfg_attr(any(target_os = "android", target_os = "macos"), allow(dead_code))]
     updated_at: i64,
     configs: SavedVpnConfigs,
 }
@@ -159,7 +165,7 @@ pub fn save_configs(configs: &SavedVpnConfigs) {
         return;
     };
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         if keyring_allowed() && save_to_keyring(&json) {
             remove_config_file();
@@ -170,7 +176,7 @@ pub fn save_configs(configs: &SavedVpnConfigs) {
     save_config_file(&json);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn save_to_keyring(json: &str) -> bool {
     match keyring::Entry::new(KEYRING_SERVICE, KEYRING_ENTRY) {
         Ok(entry) => match entry.set_password(json) {
@@ -191,7 +197,7 @@ fn save_to_keyring(json: &str) -> bool {
 }
 
 /// What the keyring had to say.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 enum KeyringRead {
     Found(Box<Loaded>),
     Empty,
@@ -200,7 +206,7 @@ enum KeyringRead {
     Unavailable,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn load_from_keyring() -> KeyringRead {
     let entry = match keyring::Entry::new(KEYRING_SERVICE, KEYRING_ENTRY) {
         Ok(entry) => entry,
@@ -226,12 +232,12 @@ fn load_from_keyring() -> KeyringRead {
 ///
 /// Desktop: whichever of keyring and file was written last wins. A winning file is moved into the
 /// keyring (and deleted) when the keyring is usable; a losing file is a stale plaintext copy and is
-/// deleted. Android: the file. After [`use_file_storage_only`]: the file, with none of the above —
+/// deleted. Android and macOS: the file. After [`use_file_storage_only`]: the file, with none of the above —
 /// there is nothing to compare against and nowhere to migrate to.
 pub fn load_configs() -> Option<SavedVpnConfigs> {
     let from_file = load_configs_file();
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         if !keyring_allowed() {
             return from_file.map(|f| {
@@ -277,7 +283,7 @@ pub fn load_configs() -> Option<SavedVpnConfigs> {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         from_file.map(|f| {
             info!(storage = ?Storage::File, "VPN configs loaded");
@@ -287,7 +293,7 @@ pub fn load_configs() -> Option<SavedVpnConfigs> {
 }
 
 /// Put a file-only copy into the keyring, and drop the file once it is safely there.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn migrate_file_to_keyring(configs: &SavedVpnConfigs) {
     if let Some(json) = envelope(configs)
         && save_to_keyring(&json)
@@ -298,7 +304,7 @@ fn migrate_file_to_keyring(configs: &SavedVpnConfigs) {
 
 /// Delete saved VPN config from both keyring and file.
 pub fn delete_configs() {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ENTRY) {
             match entry.delete_credential() {

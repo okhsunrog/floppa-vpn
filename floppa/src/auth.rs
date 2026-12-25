@@ -32,13 +32,56 @@ fn sudo_user() -> Option<SudoUser> {
     if uid == 0 {
         return None;
     }
+    Some(SudoUser {
+        home: home_of(&user, uid)?,
+        uid,
+        gid,
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn home_of(user: &str, _uid: u32) -> Option<PathBuf> {
     let passwd = fs::read_to_string("/etc/passwd").ok()?;
-    let home = passwd.lines().find_map(|line| {
+    passwd.lines().find_map(|line| {
         let mut fields = line.split(':');
         (fields.next()? == user).then(|| fields.nth(4).map(PathBuf::from))?
-    })?;
-    Some(SudoUser { home, uid, gid })
+    })
 }
+
+/// macOS keeps people in Directory Services; `/etc/passwd` there lists only system accounts.
+#[cfg(target_os = "macos")]
+fn home_of(_user: &str, uid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut buffer = vec![0u8; 16 * 1024];
+    // SAFETY: `passwd` is pointers and integers, for which all zeroes is a valid value.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found = std::ptr::null_mut();
+    // SAFETY: every pointer is to a live local, and the buffer length is the buffer's own.
+    let code = unsafe {
+        libc::getpwuid_r(
+            uid,
+            &mut entry,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if code != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: on success `pw_dir` is a NUL-terminated string inside `buffer`, still alive here.
+    let home = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(home.to_bytes())))
+}
+
+/// Where a person's config directory is, under their home. What `dirs::config_dir` answers for
+/// them, but `dirs` can only be asked about the current user.
+const CONFIG_BASE: &str = if cfg!(target_os = "macos") {
+    "Library/Application Support"
+} else {
+    ".config"
+};
 
 #[cfg(not(unix))]
 fn sudo_user() -> Option<SudoUser> {
@@ -62,7 +105,7 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 pub fn config_dir() -> Result<PathBuf> {
     let sudo = sudo_user();
     let base = match &sudo {
-        Some(sudo) => sudo.home.join(".config"),
+        Some(sudo) => sudo.home.join(CONFIG_BASE),
         None => dirs::config_dir().ok_or_else(|| anyhow!("Cannot determine config directory"))?,
     };
     let dir = base.join("floppa");

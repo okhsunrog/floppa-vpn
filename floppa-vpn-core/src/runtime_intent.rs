@@ -143,7 +143,35 @@ pub(crate) async fn boot_id() -> Option<String> {
             .map(|s| s.trim().to_owned())
             .filter(|s| s.parse::<u64>().is_ok())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
+    {
+        // A fresh UUID per boot, unlike `kern.boottime`, which moves when the clock is set.
+        let mut buffer = [0u8; 64];
+        let mut len = buffer.len();
+        // SAFETY: `buffer` is writable for `len` bytes, and the kernel stores how much it wrote.
+        let result = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (result == 0)
+            .then(|| {
+                String::from_utf8_lossy(&buffer[..len])
+                    .trim_matches(['\0', ' ', '\n'])
+                    .to_owned()
+            })
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "macos"
+    )))]
     {
         None
     }

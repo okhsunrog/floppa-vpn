@@ -395,10 +395,35 @@ impl Drop for GotatunTunnel {
     }
 }
 
+/// What a VLESS tunnel's interface needs kept alive beside the tunnel.
+///
+/// On macOS shoes-lite ignores the interface name it is given and takes whatever `utun` the system
+/// hands out, so the interface is opened here and lent to it as a descriptor. The interface lives
+/// exactly as long as this does.
+#[cfg(target_os = "macos")]
+type VlessLink = std::os::fd::OwnedFd;
+#[cfg(not(target_os = "macos"))]
+type VlessLink = ();
+
+/// Open the `utun` interface called `name`. Closing the descriptor removes it.
+#[cfg(target_os = "macos")]
+fn open_utun(name: &str, mtu: Option<u16>) -> Result<VlessLink, BackendError> {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+
+    let mut config = tun::Configuration::default();
+    config.tun_name(name);
+    if let Some(mtu) = mtu {
+        config.mtu(mtu);
+    }
+    let device = tun::create(&config).map_err(|e| engine_error("creating the TUN device", e))?;
+    // SAFETY: `into_raw_fd` gives up the device's only descriptor, so this owns it alone.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(device.into_raw_fd()) })
+}
+
 /// Active tunnel — wraps either a WireGuard (gotatun) or VLESS tunnel.
 enum ActiveTunnel {
     WireGuard(GotatunTunnel),
-    Vless(shoes_lite::api::VlessTunnel),
+    Vless(shoes_lite::api::VlessTunnel, VlessLink),
     Foldfin(Box<crate::foldfin_tunnel::FoldfinTunnel>),
 }
 
@@ -418,7 +443,7 @@ impl ActiveTunnel {
                     rx_bytes: stats.rx_bytes,
                 })
             }
-            Self::Vless(t) => {
+            Self::Vless(t, _) => {
                 let stats = t.get_stats();
                 Some(RawStats {
                     handshake_age: None,
@@ -434,7 +459,7 @@ impl ActiveTunnel {
         match self {
             Self::WireGuard(t) => t.get_last_packet_received().await,
             Self::Foldfin(t) => t.last_rx().map(|d| d.as_secs() as i64),
-            Self::Vless(t) => t
+            Self::Vless(t, _) => t
                 .time_since_last_packet_received()
                 .map(|d| d.as_secs() as i64),
         }
@@ -444,7 +469,7 @@ impl ActiveTunnel {
         match self {
             Self::WireGuard(t) => t.connection_duration(),
             Self::Foldfin(t) => Some(t.duration()),
-            Self::Vless(t) => Some(t.connection_duration()),
+            Self::Vless(t, _) => Some(t.connection_duration()),
         }
     }
 
@@ -457,7 +482,7 @@ impl ActiveTunnel {
         match self {
             Self::WireGuard(t) => t.silence().await,
             Self::Foldfin(t) => Some(t.silence()),
-            Self::Vless(t) => Some(
+            Self::Vless(t, _) => Some(
                 t.time_since_last_packet_received()
                     .unwrap_or_else(|| t.connection_duration())
                     .min(t.connection_duration()),
@@ -478,7 +503,7 @@ impl ActiveTunnel {
             // than at the next rekey.
             Self::WireGuard(t) => t.rebind().await,
             Self::Foldfin(t) => t.probe().await,
-            Self::Vless(t) => t
+            Self::Vless(t, _) => t
                 .ping(Duration::from_secs(10))
                 .await
                 .map_err(|detail| BackendError::Engine { detail }),
@@ -495,13 +520,13 @@ impl ActiveTunnel {
         match self {
             Self::WireGuard(t) => t.rebind().await,
             Self::Foldfin(t) => t.network_changed().await,
-            Self::Vless(_) => Ok(()),
+            Self::Vless(..) => Ok(()),
         }
     }
 
     async fn ping(&self) -> Result<(), BackendError> {
         match self {
-            Self::Vless(t) => t
+            Self::Vless(t, _) => t
                 .ping(Duration::from_secs(10))
                 .await
                 .map_err(|detail| BackendError::Engine { detail }),
@@ -514,7 +539,9 @@ impl ActiveTunnel {
         match self {
             Self::WireGuard(t) => t.stop().await,
             Self::Foldfin(t) => t.stop().await,
-            Self::Vless(t) => t
+            // `_link` is dropped at the end of this arm, when nothing reads from it any more. On
+            // macOS that is what removes the interface.
+            Self::Vless(t, _link) => t
                 .stop()
                 .await
                 .map_err(|detail| BackendError::Engine { detail }),
@@ -658,14 +685,25 @@ impl TunnelManager {
             tun_config = tun_config.mtu(mtu);
         }
 
+        #[cfg(target_os = "macos")]
+        let link = {
+            use std::os::fd::AsRawFd;
+            let link = open_utun(interface_name, config.mtu)?;
+            tun_config = tun_config.raw_fd(link.as_raw_fd()).close_fd_on_drop(false);
+            link
+        };
+        #[cfg(not(target_os = "macos"))]
+        let link = ();
+
         let tunnel = shoes_lite::api::VlessTunnel::start(config, tun_config)
             .await
             .map_err(|detail| BackendError::Engine { detail })?;
-        *tunnel_guard = Some((ActiveTunnel::Vless(tunnel), vless_meta(config)));
+        *tunnel_guard = Some((ActiveTunnel::Vless(tunnel, link), vless_meta(config)));
         Ok(())
     }
 
-    /// Start VLESS tunnel using a raw file descriptor (Android/iOS)
+    /// Start VLESS tunnel using a raw file descriptor (Android)
+    #[cfg(target_os = "android")]
     pub async fn start_vless_with_fd(
         &self,
         config: &shoes_lite::api::VlessConfig,
@@ -682,7 +720,7 @@ impl TunnelManager {
             .await
             .map_err(|detail| BackendError::Engine { detail })?;
         info!("VLESS tunnel started successfully from fd={}", tun_fd);
-        *tunnel_guard = Some((ActiveTunnel::Vless(tunnel), vless_meta(config)));
+        *tunnel_guard = Some((ActiveTunnel::Vless(tunnel, ()), vless_meta(config)));
         Ok(())
     }
 

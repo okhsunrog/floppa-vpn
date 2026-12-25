@@ -11,77 +11,12 @@
 //! run rather than only by hand on a phone.
 
 use anyhow::{Result, bail};
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use std::sync::Arc;
 use tokio::sync::watch;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use floppa_vpn_core::actor::deployment::{ConfigSource, Deployment};
 use floppa_vpn_core::actor::handle::IntentRequest;
 use floppa_vpn_core::actor::types::{CycleOutcome, TunnelState};
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use floppa_vpn_core::actor::{Spawn, TunnelActor};
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use floppa_vpn_core::protocol::InterfaceName;
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use floppa_vpn_core::rollback::Journal;
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use floppa_vpn_core::{create_backend, get_platform};
 
-/// Bring up `config_str` and stay up until a signal says otherwise. `private_routes` are the
-/// plan's private networks (empty for a config from a file), routed on top of everything else.
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub async fn run(
-    config_str: &str,
-    interface: &str,
-    no_dns: bool,
-    config_dir: &std::path::Path,
-    private_routes: Vec<String>,
-    excluded_routes: Vec<String>,
-) -> Result<()> {
-    eprintln!("Mode: standalone (this process owns the tunnel)");
-    let iface = InterfaceName::new(interface)
-        .map_err(|e| anyhow::anyhow!("{interface} is not a usable interface name: {}", e.0))?;
-
-    let deployment = Deployment {
-        iface,
-        manage_dns: !no_dns,
-        // A run is handed its config, from a file or from the server. Persisting it would leave a
-        // private key in the keyring of whoever the CLI is running as — under `sudo`, root's.
-        configs: ConfigSource::Ephemeral,
-        system_service: false,
-        resume_on_start: false,
-        ..Deployment::default()
-    };
-
-    let spawn: Spawn = Arc::new(|fut| {
-        tokio::spawn(fut);
-    });
-    let handle = TunnelActor::spawn(
-        create_backend(),
-        Arc::new(get_platform()),
-        // Durable across a crash: if this process dies mid-connect, the next run finds the steps
-        // it had applied and undoes them instead of leaving the machine half-tunnelled.
-        Some(Journal::new(Journal::default_path(config_dir))),
-        spawn,
-        deployment,
-    )
-    .await
-    .map_err(anyhow::Error::msg)?;
-
-    if !excluded_routes.is_empty() {
-        bail!("destination exclusions are supported on Linux only");
-    }
-    let accepted = handle
-        .set_intent(IntentRequest::Temporary {
-            config: config_str.to_owned(),
-            private_routes,
-        })
-        .await?;
-
-    hold(&handle, accepted).await
-}
-
+/// Keep this process, and with it the tunnel, until a signal or until the actor gives up.
 pub async fn hold(
     handle: &floppa_vpn_core::actor::handle::TunnelHandle,
     accepted: floppa_vpn_core::actor::types::IntentAccepted,

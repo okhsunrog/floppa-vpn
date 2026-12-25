@@ -1,5 +1,4 @@
 mod auth;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod client;
 mod connect;
 mod protocol;
@@ -48,7 +47,6 @@ enum Command {
     #[cfg(target_os = "linux")]
     Service,
     /// Read or replace preferences through the selected tunnel owner
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Settings {
         #[command(subcommand)]
         action: SettingsAction,
@@ -82,17 +80,14 @@ enum Command {
         api_url: String,
     },
     /// Take the tunnel the system service is holding down
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Disconnect,
     /// Bring back whatever tunnel the system service last had up
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resume {
         /// Do nothing unless `floppa autostart on` was set. What the boot unit passes.
         #[arg(long)]
         if_enabled: bool,
     },
     /// Whether to reconnect the tunnel on boot; with no argument, prints the current setting
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Autostart {
         /// `on` or `off`
         #[arg(value_parser = ["on", "off"])]
@@ -100,13 +95,11 @@ enum Command {
     },
     /// Persist a config in the selected owner without connecting.
     /// Unlike temporary `connect --config`, this saves credentials for future connections.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Import {
         /// Config file (.conf) or VLESS URI file
         config: String,
     },
     /// What the system service says the tunnel is doing
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Status,
     /// List your peers
     Peers {
@@ -131,7 +124,6 @@ enum Command {
     },
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[derive(Subcommand)]
 enum SettingsAction {
     Show,
@@ -240,7 +232,6 @@ async fn execute(cli: Cli) -> Result<()> {
 
     match cli.command {
         Command::Diagnostics { action } => diagnostics(action).await?,
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Settings { action } => {
             let owner = client::reach().await?;
             let state = owner.get_settings().await?;
@@ -294,37 +285,20 @@ async fn execute(cli: Cli) -> Result<()> {
                 .transpose()?;
             // Select ownership independently of credentials. An explicit config is temporary
             // input to that same owner, not an implicit request to bypass the service.
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let owner = client::reach_for_connect(&interface, no_dns).await?;
             if let Some(path) = config {
                 let config_str = std::fs::read_to_string(&path)
                     .with_context(|| format!("Failed to read config file: {path}"))?;
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
-                {
-                    if routes.is_some() {
-                        bail!("use `floppa settings` for routing preferences");
-                    }
-                    return client::connect_temporary(&owner, config_str).await;
+                if routes.is_some() {
+                    bail!("use `floppa settings` for routing preferences");
                 }
-                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-                connect::run(
-                    &config_str,
-                    &interface,
-                    no_dns,
-                    &auth::config_dir()?,
-                    Vec::new(),
-                    excluded_routes.unwrap_or_default(),
-                )
-                .await?;
-                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-                return Ok(());
+                return client::connect_temporary(&owner, config_str).await;
             }
 
             // A service that already holds a config and a shell with no login is a real
             // combination — `floppa import` puts a `.conf` there, and nothing about running a
             // WireGuard tunnel requires a Floppa account. Sending that person to the server for a
             // config they have would fail for a reason that is not their problem.
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if tokens.load()?.is_none() {
                 let remote = &owner;
                 if client::has_config(remote).await {
@@ -350,14 +324,11 @@ async fn execute(cli: Cli) -> Result<()> {
                     .unwrap_or_else(|| "unlimited".into())
             );
             let identity = auth::device_identity()?;
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let foldfin_token = if protocol == Protocol::Foldfin {
                 owner.foldfin_token().await?
             } else {
                 None
             };
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            let foldfin_token = None;
             let config_str =
                 provision::config_for(&api, protocol, &identity, foldfin_token).await?;
             // Routes only: the server enforces the grant either way, so failing to ask costs this
@@ -375,49 +346,30 @@ async fn execute(cli: Cli) -> Result<()> {
                 }
             };
 
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            {
-                let remote = &owner;
-                // The service is what will need to reach the server later, with nobody at this
-                // terminal, to replace a peer that has been deleted. Handing the session over is
-                // how it can: the credentials are this user's and the store is root's.
-                client::seed_session(remote, &api_url, &token, &identity).await;
-                client::connect(remote, &config_str, private_routes, excluded_routes).await?;
-            }
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            connect::run(
-                &config_str,
-                &interface,
-                no_dns,
-                &auth::config_dir()?,
-                private_routes,
-                excluded_routes.unwrap_or_default(),
-            )
-            .await?;
+            // The service is what will need to reach the server later, with nobody at this
+            // terminal, to replace a peer that has been deleted. Handing the session over is
+            // how it can: the credentials are this user's and the store is root's.
+            client::seed_session(&owner, &api_url, &token, &identity).await;
+            client::connect(&owner, &config_str, private_routes, excluded_routes).await?;
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Disconnect => {
             let remote = client::reach().await?;
             client::disconnect(&remote).await?;
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Resume { if_enabled } => {
             let remote = client::reach().await?;
             client::resume(&remote, if_enabled).await?;
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Autostart { state } => {
             let remote = client::reach().await?;
             client::autostart(&remote, state.map(|s| s == "on")).await?;
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Import { config } => {
             let raw = std::fs::read_to_string(&config)
                 .with_context(|| format!("Failed to read config file: {config}"))?;
             let remote = client::reach().await?;
             client::import(&remote, &raw).await?;
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Command::Status => {
             let remote = client::reach().await?;
             client::status(&remote).await?;

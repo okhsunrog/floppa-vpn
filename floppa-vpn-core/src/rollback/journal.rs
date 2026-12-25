@@ -73,7 +73,7 @@ impl Journal {
         }
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub fn for_boot(path: PathBuf, boot_id: String) -> Self {
         Self {
             path: std::sync::Arc::new(path),
@@ -165,7 +165,7 @@ impl Journal {
         let mut records: Vec<Record> = serde_json::from_slice(&raw)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if self.boot_id.is_some() {
-            // Windows installs these routes only in ActiveStore. They disappeared at reboot;
+            // Neither Windows (ActiveStore) nor macOS keeps these routes across a reboot;
             // never delete a new owner's coincidentally identical endpoint route.
             records.retain(|record| {
                 record.boot_id.as_deref() == self.boot_id.as_deref()

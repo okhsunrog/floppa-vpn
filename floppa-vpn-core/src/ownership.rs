@@ -23,7 +23,7 @@ impl OwnerGuard {
     fn lock(file: std::fs::File) -> Result<Self, OwnerError> {
         // std's file locking is unsupported on Android. Use flock on both Linux and
         // Android so host ownership tests exercise the same implementation as the app.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
         {
             use std::os::fd::AsRawFd;
             loop {
@@ -39,7 +39,7 @@ impl OwnerGuard {
                 }
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(OwnerError::Busy),
@@ -76,7 +76,28 @@ impl OwnerGuard {
             }
             Self::lock(file)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = (platform, dir);
+            if !crate::platform::macos::is_root() {
+                return Err(OwnerError::Prepare(
+                    crate::platform::macos::NEEDS_ROOT.into(),
+                ));
+            }
+            let path = crate::macos_state::run_dir()?.join("tunnel.lock");
+            Self::lock(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(path)?,
+            )
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = platform;
             // Android's private app directory is shared by UI/:vpn, not other apps.
@@ -92,8 +113,13 @@ impl OwnerGuard {
     }
 }
 
-// Linux/Android release flock when the owned descriptor closes, including process death.
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+// Linux/Android/macOS release flock when the owned descriptor closes, including process death.
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos"
+)))]
 impl Drop for OwnerGuard {
     fn drop(&mut self) {
         let _ = self._file.unlock();

@@ -1,0 +1,61 @@
+name: macOS
+
+# Apart from ci.yml so that work on the `macos` branch is checked without running everything else.
+on:
+  push:
+    branches: [main, macos]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  clippy:
+    name: Clippy (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (command-line client and tunnel core)
+        run: cargo clippy -p floppa -p floppa-vpn-core -p floppa-provision --all-targets -- -D warnings
+
+  tunnel:
+    name: Tests and real tunnels (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo test --no-run -p floppa -p floppa-vpn-core -p floppa-tunnel-config --lib --bins && cargo build -p floppa && cargo build -p floppa-vpn-core --example tunnel_test_server
+
+      - name: Unit tests
+        run: cargo test -p floppa -p floppa-vpn-core -p floppa-tunnel-config --lib --bins
+
+      # Its own step because it changes the machine's routing table and so runs as root.
+      - name: Routing table
+        env:
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo -n
+        run: cargo test -p floppa-vpn-core --lib -- --ignored --test-threads=1 platform::macos
+
+      - name: Real tunnels
+        run: python3 tests/macos/tunnel.py target/debug

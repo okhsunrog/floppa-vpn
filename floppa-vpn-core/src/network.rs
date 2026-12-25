@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Paths(Vec<String>);
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn output(program: &str, args: &[&str]) -> Result<Vec<u8>, ()> {
     let mut command = tokio::process::Command::new(program);
     command.args(args).kill_on_drop(true);
@@ -180,6 +181,41 @@ async fn paths(_: &str) -> Result<Paths, ()> {
     Ok(Paths(paths))
 }
 
+/// The next hop of each family's default route underneath any tunnel.
+///
+/// Read in one place with the endpoint pin ([`route::underlying_default`]), so what is watched
+/// here is exactly what the pin depends on.
+///
+/// [`route::underlying_default`]: crate::platform::macos::route::underlying_default
+#[cfg(target_os = "macos")]
+async fn paths(_: &str) -> Result<Paths, ()> {
+    use crate::platform::{
+        IpFamily,
+        macos::{is_tunnel, route},
+    };
+    let mut paths = Vec::new();
+    for (name, family) in [("4", IpFamily::V4), ("6", IpFamily::V6)] {
+        let routes = route::table(family).map_err(|_| ())?;
+        if let Some(route) = route::underlying_default(&routes, is_tunnel)
+            && let Some(gateway) = route.gateway
+        {
+            paths.push(format!("{name}:{}:{gateway}", route.if_index));
+        }
+    }
+    Ok(Paths(paths))
+}
+
+/// Whether a tunnel set up over `before` is stranded now that the machine has `after`.
+///
+/// Coming back online counts even if everything looks the same: the kernel drops the pinned route
+/// to the server together with the network, and without it the tunnel's own packets would enter
+/// the tunnel. A second family appearing does not — IPv6 routinely arrives seconds after IPv4.
+#[cfg(any(target_os = "macos", test))]
+fn stranded(before: &Paths, after: &Paths) -> bool {
+    !after.0.is_empty()
+        && (before.0.is_empty() || before.0.iter().any(|path| !after.0.contains(path)))
+}
+
 pub(crate) async fn initial(iface: &str) -> Link {
     match paths(iface).await {
         Ok(Paths(paths)) if paths.is_empty() => Link::Offline,
@@ -258,6 +294,8 @@ pub(crate) async fn watch(iface: String, tx: mpsc::Sender<Command>) {
     let mut events = RouteEvents::subscribe().ok();
     #[cfg(target_os = "windows")]
     let events = windows_events::Events::subscribe().ok();
+    #[cfg(target_os = "macos")]
+    let mut events = crate::platform::macos::route::Events::subscribe().ok();
     let mut previous: Option<Paths> = None;
     let mut previous_link = Link::Unknown;
     loop {
@@ -293,6 +331,12 @@ pub(crate) async fn watch(iface: String, tx: mpsc::Sender<Command>) {
             {
                 return;
             }
+            #[cfg(target_os = "macos")]
+            if previous.as_ref().is_some_and(|old| stranded(old, &current))
+                && tx.send(Command::NetworkChanged).await.is_err()
+            {
+                return;
+            }
             previous = Some(current);
         }
         #[cfg(target_os = "linux")]
@@ -302,6 +346,21 @@ pub(crate) async fn watch(iface: String, tx: mpsc::Sender<Command>) {
                 result = source.changed() => {
                     floppa_net::network_changed();
                     if result.is_err() { events = None; }
+                },
+                _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+            }
+        } else {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(source) = &events {
+            tokio::select! {
+                _ = tx.closed() => return,
+                result = source.changed() => {
+                    if result.is_err() { events = None; }
+                    // Joining a network is a burst of messages; look once it has settled.
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    floppa_net::network_changed();
                 },
                 _ = tokio::time::sleep(Duration::from_secs(30)) => {},
             }
@@ -324,6 +383,21 @@ pub(crate) async fn watch(iface: String, tx: mpsc::Sender<Command>) {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn a_tunnel_is_stranded_by_losing_its_path_not_by_gaining_one() {
+        let paths = |p: &[&str]| Paths(p.iter().map(|s| s.to_string()).collect());
+        let home = paths(&["4:11:192.168.1.1"]);
+        assert!(!stranded(&home, &home));
+        assert!(!stranded(
+            &home,
+            &paths(&["4:11:192.168.1.1", "6:11:fe80::1"])
+        ));
+        assert!(stranded(&home, &paths(&["4:11:10.0.0.1"])));
+        assert!(stranded(&home, &paths(&["4:12:192.168.1.1"])));
+        // Offline strands nothing yet; coming back does, even to the same network.
+        assert!(!stranded(&home, &paths(&[])));
+        assert!(stranded(&paths(&[]), &home));
+    }
     #[test]
     fn availability_does_not_depend_on_metrics_or_address_changes() {
         let links = br#"[{"ifindex":2,"ifname":"eth0","flags":["UP"],"addr_info":[{"scope":"global","local":"192.0.2.2"}]},{"ifindex":3,"ifname":"wlan0","flags":["UP"]}]"#;
