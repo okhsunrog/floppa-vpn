@@ -54,8 +54,8 @@ pub(crate) fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-pub(crate) const NEEDS_ROOT: &str =
-    "creating a tunnel on macOS requires administrator rights; run this command with sudo";
+pub(crate) const NEEDS_ROOT: &str = "creating a tunnel on macOS requires administrator rights: install the service once with \
+     `sudo floppa service install`, or run this command with sudo";
 
 fn index_of(iface: &str) -> Option<u32> {
     let name = std::ffi::CString::new(iface).ok()?;

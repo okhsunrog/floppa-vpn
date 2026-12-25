@@ -171,6 +171,66 @@ def network_lost(binary: Path, configs: Path, log: Path, before) -> None:
     assert_untouched(before)
 
 
+LABEL = "dev.okhsunrog.floppa-vpn"
+INSTALLED = Path("/Library/PrivilegedHelperTools") / LABEL
+
+
+def service(binary: Path, configs: Path, log: Path, before) -> None:
+    """One `sudo` to install, and none after that."""
+
+    def floppa(*args: str) -> subprocess.CompletedProcess:
+        return run(str(binary), *args, timeout=60)
+
+    def ok(*args: str) -> str:
+        result = floppa(*args)
+        assert result.returncode == 0, f"floppa {' '.join(args)}: {result.stdout}{result.stderr}"
+        return result.stdout.strip()
+
+    def as_root(*command: str) -> subprocess.CompletedProcess:
+        return run("sudo", "-n", *command, timeout=90)
+
+    def install() -> None:
+        result = as_root(str(binary), "service", "install")
+        assert result.returncode == 0, result.stderr
+
+    assert floppa("service", "install").returncode != 0, "installed without administrator rights"
+    install()
+    try:
+        assert ok("status") == "disconnected"
+        outsider = as_root("-u", "nobody", str(INSTALLED), "status")
+        assert "may not use it" in outsider.stderr, outsider.stderr
+
+        ok("import", str(configs / "awg.conf"))
+        assert ok("connect") == "READY"
+        # The command is over, and the tunnel is not.
+        wait_for("a ping after the client has exited", ping)
+        assert ok("status").startswith("connected")
+
+        assert as_root("launchctl", "kill", "KILL", f"system/{LABEL}").returncode == 0
+        wait_for("the killed service's interface to go", lambda: not interface_exists())
+        wait_for("launchd to restart it and the tunnel to return", ping, 60)
+
+        install()  # over a running one, as after an update
+        wait_for("the tunnel to return after an update", ping, 30)
+
+        ok("disconnect")
+        assert_untouched(before)
+        assert as_root("launchctl", "kickstart", "-k", f"system/{LABEL}").returncode == 0
+        wait_for("the restarted service", lambda: floppa("status").returncode == 0, 30)
+        assert ok("status") == "disconnected", "a restart brought back a tunnel that was turned off"
+        assert ok("autostart", "on") == "on"
+    except Exception:
+        with log.open("a") as stream:
+            stream.write(as_root("sh", "-c", "tail -n 400 /var/log/floppa-vpn/*").stdout)
+        raise
+    finally:
+        removed = as_root(str(binary), "service", "uninstall")
+    assert removed.returncode == 0, removed.stderr
+    assert as_root("launchctl", "print", f"system/{LABEL}").returncode != 0, "still loaded"
+    assert not INSTALLED.exists() and not Path("/var/run/floppa-vpn/vpn.sock").exists()
+    assert_untouched(before)
+
+
 def main() -> int:
     binaries = Path(sys.argv[1]).resolve()
     before = default_route()
@@ -187,7 +247,7 @@ def main() -> int:
         )
         try:
             assert server.stdout.readline().strip() == "READY", "the test server did not start"
-            for check in (amneziawg, vless, killed, network_lost):
+            for check in (amneziawg, vless, killed, network_lost, service):
                 started = time.monotonic()
                 try:
                     check(binaries / "floppa", configs, log, before)

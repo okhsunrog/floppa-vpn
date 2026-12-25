@@ -9,16 +9,13 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// Configs, settings and the rollback journal.
-const STATE_DIR: &str = "/var/db/floppa-vpn";
-/// The ownership lock. Emptied at boot.
-const RUN_DIR: &str = "/var/run/floppa-vpn";
-
 pub(crate) fn state_dir() -> io::Result<PathBuf> {
-    root_dir(Path::new(STATE_DIR))
+    root_dir(Path::new(crate::rpc::SYSTEM_STATE_DIR))
 }
 
+/// The ownership lock, and the service's socket beside it.
 pub(crate) fn run_dir() -> io::Result<PathBuf> {
-    root_dir(Path::new(RUN_DIR))
+    root_dir(Path::new(crate::rpc::SYSTEM_SOCKET_DIR))
 }
 
 /// Create the directory, or check that the one already there is root's alone.

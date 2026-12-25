@@ -1,9 +1,11 @@
 mod auth;
 mod client;
 mod connect;
+#[cfg(target_os = "macos")]
+mod launchd;
 mod protocol;
 mod provision;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod service;
 
 use anyhow::{Context, Result, bail};
@@ -40,12 +42,16 @@ enum Command {
         #[command(subcommand)]
         action: DiagnosticAction,
     },
-    /// Hold the tunnel as a system service (root; normally started by systemd, not by hand)
+    /// Hold the tunnel as a system service (root; normally started by the system, not by hand)
     ///
     /// The tunnel then outlives every client: closing the app, logging out, or never logging in
-    /// stops taking it down, and `systemctl enable` brings it back after a reboot.
-    #[cfg(target_os = "linux")]
-    Service,
+    /// stops taking it down, and it can bring the connection back after a reboot.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Service {
+        #[cfg(target_os = "macos")]
+        #[command(subcommand)]
+        action: Option<ServiceAction>,
+    },
     /// Read or replace preferences through the selected tunnel owner
     Settings {
         #[command(subcommand)]
@@ -124,6 +130,16 @@ enum Command {
     },
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Have the system run the service from now on, and let the current user drive it.
+    /// Run it again after an update.
+    Install,
+    /// Stop the service and remove it
+    Uninstall,
+}
+
 #[derive(Subcommand)]
 enum SettingsAction {
     Show,
@@ -146,7 +162,7 @@ enum DiagnosticAction {
 
 async fn diagnostics(action: DiagnosticAction) -> Result<()> {
     use floppa_vpn_core::diagnostics::Client;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let client = {
         use floppa_vpn_core::client_mode::*;
         if !matches!(probe(&system_socket()).await, ServiceAccess::Absent) {
@@ -158,7 +174,7 @@ async fn diagnostics(action: DiagnosticAction) -> Result<()> {
             Client::default()
         }
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let client = Client::default();
     match action {
         DiagnosticAction::History => println!(
@@ -188,16 +204,61 @@ async fn diagnostics(action: DiagnosticAction) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    #[cfg(target_os = "linux")]
-    let service = matches!(cli.command, Command::Service);
-    #[cfg(not(target_os = "linux"))]
-    let service = false;
-    if !service && let Ok(root) = floppa_vpn_core::config::config_dir() {
+    if !cli.command.is_service()
+        && let Ok(root) = floppa_vpn_core::config::config_dir()
+    {
         floppa_vpn_core::diagnostics::init(&root, floppa_vpn_core::diagnostics::Role::Cli);
     }
     let result = execute(cli).await;
     floppa_vpn_core::diagnostics::shutdown();
     result
+}
+
+impl Command {
+    /// Whether this process is to hold the tunnel itself.
+    fn is_service(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return matches!(self, Self::Service {});
+        #[cfg(target_os = "macos")]
+        return matches!(self, Self::Service { action: None });
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        false
+    }
+
+    /// launchd has no journal to write to. Run by hand, the service still answers on the terminal.
+    fn logs_to_file(&self) -> bool {
+        use std::io::IsTerminal;
+        cfg!(target_os = "macos") && self.is_service() && !std::io::stderr().is_terminal()
+    }
+}
+
+type LogGuard = Option<tracing_appender::non_blocking::WorkerGuard>;
+
+/// A file a day, and a week of them.
+#[cfg(target_os = "macos")]
+fn service_log(env_filter: tracing_subscriber::EnvFilter) -> Result<LogGuard> {
+    use tracing_appender::rolling::{RollingFileAppender, Rotation};
+
+    launchd::ensure_log_dir()?;
+    let (writer, guard) = tracing_appender::non_blocking(
+        RollingFileAppender::builder()
+            .rotation(Rotation::DAILY)
+            .filename_prefix("floppa-vpn")
+            .filename_suffix("log")
+            .max_log_files(7)
+            .build(launchd::LOG_DIR)?,
+    );
+    tracing_subscriber::fmt()
+        .with_writer(writer)
+        .with_ansi(false)
+        .with_env_filter(env_filter)
+        .init();
+    Ok(Some(guard))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn service_log(_: tracing_subscriber::EnvFilter) -> Result<LogGuard> {
+    unreachable!("only the macOS service logs to a file")
 }
 
 async fn execute(cli: Cli) -> Result<()> {
@@ -220,6 +281,8 @@ async fn execute(cli: Cli) -> Result<()> {
             .with_env_filter(env_filter)
             .init();
         Some(guard)
+    } else if cli.command.logs_to_file() {
+        service_log(env_filter)?
     } else {
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
@@ -259,8 +322,15 @@ async fn execute(cli: Cli) -> Result<()> {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
-        Command::Service => {
+        #[cfg(target_os = "macos")]
+        Command::Service {
+            action: Some(action),
+        } => match action {
+            ServiceAction::Install => launchd::install().await?,
+            ServiceAction::Uninstall => launchd::uninstall()?,
+        },
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Command::Service { .. } => {
             service::run().await?;
         }
         Command::Login { api_url } => {

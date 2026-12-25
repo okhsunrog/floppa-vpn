@@ -8,10 +8,10 @@ use std::time::Duration;
 use floppa_vpn_core::actor::Spawn;
 use floppa_vpn_core::actor::handle::{IntentRequest, TunnelHandle};
 use floppa_vpn_core::actor::types::{CycleOutcome, Phase, TunnelState};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use floppa_vpn_core::client_mode::{ServiceAccess, probe, system_remote, system_socket};
 use floppa_vpn_core::protocol::Protocol;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use floppa_vpn_core::remote::RemoteActor;
 
 /// How long to wait for the mirror to say anything at all before giving up on the service.
@@ -25,7 +25,7 @@ const FIRST_STATE: Duration = Duration::from_secs(10);
 /// Reach the service, or say why not in terms the person can act on.
 pub struct ClientOwner {
     handle: TunnelHandle,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     remote: Option<Arc<RemoteActor>>,
 }
 impl std::ops::Deref for ClientOwner {
@@ -36,17 +36,17 @@ impl std::ops::Deref for ClientOwner {
 }
 impl ClientOwner {
     fn standalone(&self) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.remote.is_none()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             true
         }
     }
     async fn set_session(&self, payload: Option<String>) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(remote) = &self.remote {
             return remote.set_session(payload).await.map_err(|e| e.to_string());
         }
@@ -75,13 +75,13 @@ pub async fn reach_for_connect(interface: &str, no_dns: bool) -> Result<ClientOw
     let spawn: Spawn = Arc::new(|fut| {
         tokio::spawn(fut);
     });
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     match probe(&system_socket()).await {
         ServiceAccess::Available => {
             if no_dns || interface != floppa_vpn_core::protocol::InterfaceName::DEFAULT {
                 bail!("--interface and --no-dns cannot override the system service deployment");
             }
-            eprintln!("Mode: systemd service");
+            eprintln!("Mode: system service");
             let remote = system_remote(&spawn);
             return Ok(ClientOwner {
                 handle: TunnelHandle::remote(remote.clone()),
@@ -113,7 +113,7 @@ pub async fn reach_for_connect(interface: &str, no_dns: bool) -> Result<ClientOw
     floppa_provision::watcher::watch(handle.clone(), spawn, env!("CARGO_PKG_VERSION"));
     Ok(ClientOwner {
         handle,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         remote: None,
     })
 }
@@ -274,12 +274,12 @@ pub async fn connect_stored(
     if let Some(routes) = excluded_routes {
         update_routes(remote, routes).await?;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let saved = match &remote.remote {
         Some(service) => service.saved_intent().await?,
         None => floppa_vpn_core::autostart::last_intent(),
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let saved = floppa_vpn_core::autostart::last_intent();
     let private_routes = match saved {
         Some(IntentRequest::Configured { private_routes }) => private_routes,
@@ -326,7 +326,7 @@ pub async fn resume(remote: &ClientOwner, only_if_enabled: bool) -> Result<()> {
     if only_if_enabled && !remote.resume_on_boot().await? {
         return Ok(());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(service) = &remote.remote {
         let Some(accepted) = service.resume().await? else {
             eprintln!("No saved connection.");

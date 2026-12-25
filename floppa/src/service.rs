@@ -21,7 +21,9 @@ use floppa_vpn_core::actor::handle::{IntentRequest, TunnelHandle};
 use floppa_vpn_core::actor::{Spawn, TunnelActor};
 use floppa_vpn_core::rollback::Journal;
 use floppa_vpn_core::rpc::{SOCKET_NAME, SYSTEM_SOCKET_DIR, SYSTEM_STATE_DIR};
-use floppa_vpn_core::{create_backend, get_platform, rpc_listener, rpc_server};
+#[cfg(target_os = "linux")]
+use floppa_vpn_core::rpc_listener;
+use floppa_vpn_core::{create_backend, get_platform, rpc_server};
 
 /// Hold the tunnel until the system asks for it back.
 pub async fn run() -> Result<()> {
@@ -32,7 +34,7 @@ pub async fn run() -> Result<()> {
     if !is_root() {
         bail!(
             "`floppa service` configures the machine's routing and DNS and must run as root — \
-             it is normally started by systemd, not by hand"
+             it is normally started by the system, not by hand"
         );
     }
 
@@ -42,6 +44,7 @@ pub async fn run() -> Result<()> {
     floppa_vpn_core::diagnostics::init(state_dir, floppa_vpn_core::diagnostics::Role::Service);
     floppa_vpn_core::config::init_config_dir(state_dir.to_path_buf());
     // Both before the actor exists, because the store is the first thing it reads.
+    #[cfg(target_os = "linux")]
     floppa_vpn_core::config::use_file_storage_only();
 
     let spawn: Spawn = Arc::new(|fut| {
@@ -77,7 +80,8 @@ pub async fn run() -> Result<()> {
     // Stop accepting before unwinding: a client that connected during the teardown would be told
     // about a tunnel that is on its way out, and could raise an intent against an actor that is
     // about to stop answering.
-    server.shutdown();
+    // A socket systemd made is left where it is; one bound here goes with its owner.
+    server.shutdown_and_unlink();
     take_down(&handle).await;
     Ok(())
 }
@@ -87,6 +91,7 @@ pub async fn run() -> Result<()> {
 /// Both, because the unit file is not the only way this runs: it is also how the service is tried
 /// out before anything is installed, and a mode that only works under systemd is a mode that
 /// cannot be debugged.
+#[cfg(target_os = "linux")]
 fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
     let session: Option<Arc<dyn rpc_server::SessionSink>> = Some(Arc::new(StateDirSession));
 
@@ -115,6 +120,37 @@ fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
     Ok(server)
 }
 
+/// Bind the socket and open it to the `floppa` group.
+///
+/// launchd does not own the socket, because the service runs whether or not anyone connects. So
+/// the order matters here: the socket is bound inside a directory nobody else can enter, given its
+/// group and mode, and only then is the directory opened. Outsiders may enter it, so that being
+/// refused by a running service does not look like there being none.
+#[cfg(target_os = "macos")]
+fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let session: Option<Arc<dyn rpc_server::SessionSink>> = Some(Arc::new(StateDirSession));
+    let dir = std::path::Path::new(SYSTEM_SOCKET_DIR);
+    create_private_dir(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let socket = dir.join(SOCKET_NAME);
+    let server = rpc_server::serve(&socket.to_string_lossy(), handle, session)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let Some(group) = crate::launchd::group_id() else {
+        restrict_to_owner(&socket)?;
+        tracing::warn!(
+            "there is no `{}` group, so only root may use this service",
+            crate::launchd::GROUP
+        );
+        return Ok(server);
+    };
+    std::os::unix::fs::chown(&socket, Some(0), Some(group))?;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o660))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+    Ok(server)
+}
+
 /// Say in the journal who the socket admits.
 ///
 /// A client refused by the socket's mode never reaches this process — the kernel turns it away at
@@ -122,6 +158,7 @@ fn start_server(handle: TunnelHandle) -> Result<rpc_server::RpcServerHandle> {
 /// the journal next to its own start, so whoever reads `journalctl -u floppa-vpn` after a client
 /// reported "permission denied" sees the cause: only the socket's group may connect, and a login
 /// session keeps the groups it started with.
+#[cfg(target_os = "linux")]
 fn log_who_may_connect(socket: &std::path::Path) {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -210,7 +247,7 @@ async fn wait_for_shutdown() -> Result<&'static str> {
     }
 }
 
-fn is_root() -> bool {
+pub(crate) fn is_root() -> bool {
     // SAFETY: `geteuid` reads this process's own effective uid and cannot fail.
     unsafe { libc::geteuid() == 0 }
 }
