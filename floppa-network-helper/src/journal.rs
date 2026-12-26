@@ -147,12 +147,7 @@ impl Journal {
             m.is_file() && m.uid() == 0 && m.nlink() == 1 && m.mode() & 0o077 == 0,
             "unsafe helper lock"
         );
-        // SAFETY: valid open descriptor, no borrowed memory.
-        ensure!(
-            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0,
-            "lock recovery journal: {}",
-            std::io::Error::last_os_error()
-        );
+        lock.lock().context("lock recovery journal")?;
         Ok(Self { dir, lock })
     }
     pub fn fd(&self) -> RawFd {

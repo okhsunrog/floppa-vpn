@@ -55,6 +55,12 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_Security_Authorization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_Com"] }
 wintun-bindings = "0.7.40"
 
+# No keyring: the process that owns the tunnel is root there and keeps its configs in a file.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.189"
+core-foundation = "0.10.1"
+system-configuration = "0.8.0"
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.3"
 libc = "0.2.189"
@@ -72,6 +78,9 @@ tarpc = { version = "0.38.0", features = ["serde-transport", "tokio1", "unix"] }
 [dev-dependencies]
 floppa-foldfin = { path = "../floppa-foldfin" }
 foldfin = { git = "https://github.com/okhsunrog/foldfin", rev = "4fc51afc1fc2d65c9986737ba5d79e03b7abcd91", default-features = false, features = ["client", "server"] }
+getrandom = "0.4.3"
+rcgen = "0.14.11"
+rustc-hash = "2.1.1"
 rustls-pemfile = "2.2.0"
 specta-serde = "0.0.12"
 specta-typescript = "0.0.12"

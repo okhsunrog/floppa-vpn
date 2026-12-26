@@ -92,6 +92,8 @@ pub enum DnsSnapshot {
     },
     /// Windows: restoring means handing the interface back to DHCP.
     Dhcp,
+    /// macOS: the servers are an entry of our own beside the system's, and restoring removes it.
+    OwnEntry,
     /// Android: DNS is set atomically as part of `VpnService.Builder`, and dies with the link.
     OwnedByLink,
 }
@@ -107,6 +109,7 @@ pub struct TunParams {
     ///
     /// - Linux: `false` — pkexec helper pre-creates a persistent TUN
     /// - Windows: `true` — Wintun creates the adapter in-process
+    /// - macOS: ignored — `utun` always belongs to the process that opened it
     pub manage_device: bool,
 
     /// Path to `wintun.dll` (Windows only).
@@ -286,18 +289,39 @@ mod android;
 #[cfg(target_os = "android")]
 pub use android::AndroidPlatform as PlatformImpl;
 
-// Stub for unsupported platforms (macOS, iOS, etc.)
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
+#[cfg(target_os = "macos")]
+pub use macos::MacosPlatform as PlatformImpl;
+
+// Stub for unsupported platforms (iOS, etc.)
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 pub struct PlatformImpl;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 impl PlatformImpl {
     pub fn new() -> Self {
         Self
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 #[async_trait]
 impl Platform for PlatformImpl {
     fn tun_params(&self) -> TunParams {
@@ -407,7 +431,12 @@ impl Platform for PlatformImpl {
 
 /// Undo paths return `Ok` on the unsupported stub: there is nothing to undo, and a rollback must
 /// never wedge on a platform that could not have applied anything in the first place.
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 fn unsupported() -> PlatformError {
     PlatformError::Unavailable("platform not supported".to_string())
 }

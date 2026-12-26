@@ -8,6 +8,9 @@ the tunnel goes with it.
 `floppa service` is the process that holds it instead. The same binary as the command-line client,
 started a different way.
 
+This describes Linux. macOS has the same service under launchd, installed by the command-line client;
+what differs there is in [MACOS.md](MACOS.md).
+
 ## Three ways a tunnel gets onto a machine
 
 Not two. The service is the one to prefer where it exists; the others are what every other

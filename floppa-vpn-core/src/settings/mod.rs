@@ -253,13 +253,13 @@ pub fn path(system_service: bool) -> Result<std::path::PathBuf, String> {
         return Ok(std::path::Path::new(crate::rpc::SYSTEM_STATE_DIR).join("settings.json"));
     }
     let _ = system_service;
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "macos"))]
     let dir = crate::config::config_dir()?;
     #[cfg(target_os = "windows")]
     let dir = dirs::data_local_dir()
         .ok_or("local data directory unavailable")?
         .join("FloppaVPN");
-    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "macos")))]
     let dir = dirs::config_dir()
         .ok_or("config directory unavailable")?
         .join("floppa-vpn");

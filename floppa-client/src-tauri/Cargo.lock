@@ -1665,6 +1665,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "core-foundation",
  "dirs 6.0.0",
  "flate2",
  "floppa-net",
@@ -1682,6 +1683,7 @@ dependencies = [
  "sha2 0.10.9",
  "shoes-lite",
  "specta",
+ "system-configuration",
  "tar",
  "tarpc",
  "tempfile",
@@ -5614,6 +5616,27 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "system-configuration"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation",
+ "system-configuration-sys",
+]
+
+[[package]]
+name = "system-configuration-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
+dependencies = [
+ "core-foundation-sys",
  "libc",
 ]
 

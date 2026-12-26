@@ -132,6 +132,9 @@ pub const SOCKET_NAME: &str = "vpn.sock";
 /// a socket left behind by a process that died refuses connections while still existing.
 #[cfg(target_os = "linux")]
 pub const SYSTEM_SOCKET_DIR: &str = "/run/floppa-vpn";
+/// macOS has no `/run`. Emptied at boot all the same.
+#[cfg(target_os = "macos")]
+pub const SYSTEM_SOCKET_DIR: &str = "/var/run/floppa-vpn";
 
 /// Where the system service keeps everything it persists: the config store, the rollback journal
 /// and the server session.
@@ -141,6 +144,8 @@ pub const SYSTEM_SOCKET_DIR: &str = "/run/floppa-vpn";
 /// configs in `/etc/wireguard` rather than in anybody's.
 #[cfg(target_os = "linux")]
 pub const SYSTEM_STATE_DIR: &str = "/var/lib/floppa-vpn";
+#[cfg(target_os = "macos")]
+pub const SYSTEM_STATE_DIR: &str = "/var/db/floppa-vpn";
 
 /// The actor's boundary, spelled for a socket.
 ///

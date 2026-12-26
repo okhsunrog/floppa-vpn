@@ -182,7 +182,7 @@ impl TunnelActor {
         deployment: Deployment,
         #[cfg(target_os = "android")] host: Arc<dyn crate::host::ServiceHost>,
     ) -> Result<TunnelHandle, String> {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let _ = journal; // User-scoped journals are never elevated.
         let dir = crate::config::config_dir()?;
         let guard = Arc::new(
@@ -195,7 +195,7 @@ impl TunnelActor {
             None => crate::runtime_intent::boot_id().await,
         };
         // Linux recovery records belong to the privileged helper, not this caller's UID.
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let journal = if platform.has_shared_recovery() {
             None
         } else {
@@ -207,6 +207,15 @@ impl TunnelActor {
                 .map_err(|e| format!("cannot open shared network recovery: {e}"))?,
             boot.clone()
                 .ok_or("cannot establish Windows boot identity for safe network recovery")?,
+        ));
+        #[cfg(target_os = "macos")]
+        let journal = Some(Journal::for_boot(
+            Journal::default_path(
+                &crate::macos_state::state_dir()
+                    .map_err(|e| format!("cannot open shared network recovery: {e}"))?,
+            ),
+            boot.clone()
+                .ok_or("cannot establish macOS boot identity for safe network recovery")?,
         ));
         if let Some(journal) = &journal {
             journal
@@ -260,7 +269,7 @@ impl TunnelActor {
         let (state_tx, state_rx) = watch::channel(TunnelState::initial());
         let policy = Policy::for_backend(backend.liveness_grace());
 
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         let initial_link = crate::network::initial(deployment.iface.as_str()).await;
         spawn_task(Box::pin(observer(
             backend.clone(),
@@ -268,7 +277,7 @@ impl TunnelActor {
             policy.clone(),
         )));
 
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         spawn_task(Box::pin(crate::network::watch(
             deployment.iface.as_str().to_owned(),
             cmd_tx.clone(),
@@ -297,7 +306,7 @@ impl TunnelActor {
                 #[cfg(target_os = "android")]
                 host,
             );
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             {
                 actor.link = initial_link;
             }

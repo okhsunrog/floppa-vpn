@@ -40,6 +40,22 @@ use tracing::debug;
 /// first connect report "no service" on a slow machine.
 pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 
+#[cfg(not(target_os = "macos"))]
+const ADD_TO_GROUP: &str = "sudo usermod -aG floppa $USER";
+#[cfg(target_os = "macos")]
+const ADD_TO_GROUP: &str = "sudo dseditgroup -o edit -a $USER -t user floppa";
+
+#[cfg(not(target_os = "macos"))]
+const RESTART: &str = "systemctl restart floppa-vpn.service";
+/// Installing again is also how an updated client replaces the copy the service runs from.
+#[cfg(target_os = "macos")]
+const RESTART: &str = "sudo floppa service install";
+
+#[cfg(not(target_os = "macos"))]
+const CHECK: &str = "`systemctl status floppa-vpn.service`";
+#[cfg(target_os = "macos")]
+const CHECK: &str = "the logs in /var/log/floppa-vpn";
+
 /// What was found at the socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceAccess {
@@ -73,18 +89,18 @@ impl ServiceAccess {
             Self::Forbidden { detail } => Some(format!(
                 "the tunnel service is running, but this user may not use it ({detail}).\n\
                  Only members of the `floppa` group may. If you are not one, an administrator can \
-                 add you with `sudo usermod -aG floppa $USER`. If you were added recently, this \
+                 add you with `{ADD_TO_GROUP}`. If you were added recently, this \
                  login session started before that and does not have the group yet: log out and \
                  back in (or reboot). `id -nG` lists the groups this session has."
             )),
             Self::WrongVersion { theirs } => Some(format!(
                 "the tunnel service speaks protocol {theirs} and this build speaks \
                  {PROTOCOL_VERSION} — it is still running the binary from before an update.\n\
-                 Restart it with `systemctl restart floppa-vpn.service`."
+                 Restart it with `{RESTART}`."
             )),
             Self::Unresponsive { detail } => Some(format!(
                 "the tunnel service cannot be used ({detail}).\n\
-                 Check `systemctl status floppa-vpn.service` and restart it if necessary."
+                 Check {CHECK} and restart it if necessary with `{RESTART}`."
             )),
         }
     }
@@ -92,19 +108,19 @@ impl ServiceAccess {
 
 /// The socket the system service listens on.
 ///
-/// Linux-only, like the service. Android compiles the rest of this module — its UI probes a socket
+/// Only where there is a service. Android compiles the rest of this module — its UI probes a socket
 /// too — but reaches `:vpn` at a path the app resolves, not a system one, so the names this needs
 /// are spelled out here rather than imported and left unused there.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn system_socket() -> std::path::PathBuf {
     Path::new(crate::rpc::SYSTEM_SOCKET_DIR).join(crate::rpc::SOCKET_NAME)
 }
 
-/// Socket activation starts the system service when the remote connects.
-#[cfg(target_os = "linux")]
+/// Nothing to start: systemd does it when the remote connects, and launchd keeps it running.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct StartedByConnecting;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[async_trait::async_trait]
 impl crate::remote::TunnelProcess for StartedByConnecting {
     async fn ensure_running(&self) -> Result<(), String> {
@@ -113,7 +129,7 @@ impl crate::remote::TunnelProcess for StartedByConnecting {
 }
 
 /// The shared RPC client used by desktop GUI and CLI after selecting service mode.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn system_remote(spawn: &crate::actor::Spawn) -> std::sync::Arc<crate::remote::RemoteActor> {
     let socket = system_socket();
     crate::remote::RemoteActor::new(

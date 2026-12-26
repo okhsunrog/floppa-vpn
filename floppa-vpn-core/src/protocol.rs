@@ -90,21 +90,34 @@ impl<'de> Deserialize<'de> for Preference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid interface name `{0}` (expected floppa<N>)")]
+#[error("invalid interface name `{0}` (expected {prefix}<N>)", prefix = InterfaceName::PREFIX)]
 pub struct InvalidInterfaceName(pub String);
 
 /// Matches the Rust helper allowlist in `floppa-network-helper/src/validate.rs`:
 /// floppa followed by digits, within Linux's 15-byte interface-name limit.
+///
+/// macOS does not let a program name its tunnel: every one is `utun<N>`, and only the number can
+/// be asked for. Asking for a fixed one keeps the name known before the interface exists, as it
+/// is everywhere else — the journal and the rollback steps depend on that. The number is high
+/// because the system hands out its own from zero.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct InterfaceName(String);
 
 impl InterfaceName {
+    #[cfg(not(target_os = "macos"))]
     pub const DEFAULT: &'static str = "floppa0";
+    #[cfg(target_os = "macos")]
+    pub const DEFAULT: &'static str = "utun770";
+
+    #[cfg(not(target_os = "macos"))]
+    const PREFIX: &'static str = "floppa";
+    #[cfg(target_os = "macos")]
+    const PREFIX: &'static str = "utun";
 
     pub fn new(s: impl Into<String>) -> Result<Self, InvalidInterfaceName> {
         let s = s.into();
         let ok = s.len() <= 15
-            && s.strip_prefix("floppa")
+            && s.strip_prefix(Self::PREFIX)
                 .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
         if ok {
             Ok(Self(s))
@@ -172,6 +185,16 @@ mod tests {
         assert_eq!(serde_json::from_str::<Preference>(&json).unwrap(), p);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn interface_name_is_a_numbered_utun() {
+        assert!(InterfaceName::new("utun0").is_ok());
+        assert!(InterfaceName::new("utun").is_err());
+        assert!(InterfaceName::new("utun1x").is_err());
+        assert!(InterfaceName::new("floppa0").is_err());
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn interface_name_matches_the_helper_allowlist() {
         assert!(InterfaceName::new("floppa0").is_ok());

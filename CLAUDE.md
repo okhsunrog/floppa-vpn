@@ -61,6 +61,12 @@ Coordination: server writes peer `sync_status = 'pending_add'` → DB trigger fi
 
 **Desktop (Linux/Windows):** Single process. `VpnBackend` trait → gotatun (Mullvad's Rust WireGuard, AmneziaWG fork) or shoes-lite (VLESS). `Platform` trait handles routes/DNS/TUN. Graceful cleanup on exit via `RunEvent::Exit` in `lib.rs`.
 
+**macOS** (command-line client only, `docs/MACOS.md`): `floppa service` runs under launchd
+(`floppa service install`, `floppa/src/launchd.rs`), always on and binding its own socket; the owner
+is root and keeps its state in `/var/db/floppa-vpn`; the interface is a fixed `utun770` (`InterfaceName` accepts `utun<N>` there and
+`floppa<N>` elsewhere); routes go through a routing socket and DNS through the system configuration
+store. `.github/workflows/macos.yml` runs real tunnels on a runner.
+
 **Desktop, Linux, with the package:** a second and preferred arrangement — `floppa service`, root, holding the actor in a process that outlives every client, reached over `/run/floppa-vpn/vpn.sock` and gated by the `floppa` group. **There are three modes, not two** (service / in-process unprivileged with pkexec / in-process root), and a client picks one *once* at startup with `client_mode::probe`, which connects rather than checking for the file and keeps "refused" apart from "absent". The single-process mode above is unchanged and is what a native package or a local build, Windows and macOS use, so it cannot rot. See `docs/DESKTOP-TUNNEL-SERVICE.md`; the command-line client drives it and the app does not yet.
 
 **Android:** two processes, and **all the decisions are in `:vpn`** — the intent, the status, the
@@ -140,7 +146,7 @@ that died while the phone was in a pocket, and a swipe-close left the tunnel run
 In `floppa-client/src-tauri/src/` for real: `lib.rs`, `tray.rs`, `decorations.rs` (the desktop window's frame — native or borderless — read from `gui-settings.json` in the app config dir before the main window is created in `setup`; applied live except on Wayland, where it waits for the next launch), `vpn/commands/`, `vpn/events.rs`, `vpn/process.rs`, `vpn/host/service.rs`, `vpn/jni_entry.rs`, `provision/mod.rs`.
 - `vpn/commands/` — Tauri commands: `vpn.rs` (actor wrappers), `logs.rs` (log config + captures), and `android.rs` / `desktop.rs` — one is compiled, both define the same command names, so `lib.rs` and `bindings.ts` are platform-free
 - `vpn/backend/` — `VpnBackend` trait (`mod.rs`), `in_process.rs` (desktop), `android_service.rs`
-- `vpn/platform/` — `Platform` trait (`mod.rs`: routes, DNS, TUN, `default_gateway(family) -> Gateway(IpAddr)`), `linux.rs`, `windows.rs`, `android.rs`
+- `vpn/platform/` — `Platform` trait (`mod.rs`: routes, DNS, TUN, `default_gateway(family) -> Gateway(IpAddr)`), `linux.rs`, `windows.rs`, `macos/`, `android.rs`
 - `vpn/actor/` — connection state machine (intents, epochs, reconcile). Vocabulary split by axis: `intent.rs`, `status.rs`, `world.rs`, `outcome.rs`, `snapshot.rs`, `policy.rs`; `types.rs` re-exports them all and is the path callers use. `vpn/rollback/` — journal of undo steps (`Step::EndpointRoute` is durable across restarts), written atomically through `vpn/private_file.rs` (as is the autostart bundle)
 
   Rules worth knowing before changing the actor:
@@ -152,7 +158,7 @@ In `floppa-client/src-tauri/src/` for real: `lib.rs`, `tray.rs`, `decorations.rs
   - Both spawned tasks (attempt and unwind) have join watchers that synthesise the report they failed to send — `Unwinding` has no deadline and absorbs every intent, so a lost report is unrecoverable without one
 - `vpn/state.rs` — `ProtocolConfig` = `WgConfig`/`AwgConfig` (typed `floppa_tunnel_config::TunnelConfig`, persisted through the legacy string shape via `serde(try_from/into)`) or `VlessVpnConfig`; `SavedVpnConfigs` store
 - `vpn/autostart.rs` — the last-good bundle for autonomous Android starts (`TunSpec::derive` is the one derivation of TUN parameters from a config + split rules; the ladder uses it for the plugin start too)
-- `vpn/config.rs` — device identity; VPN config persistence as an envelope `{updated_at, configs}`: desktop writes the OS keyring first with a 0600 file fallback (newest copy wins, file migrates back into the keyring); Android is file only (0600, private app dir). Reads the envelope and the bare `SavedVpnConfigs` payload 0.5.1 wrote (migrated on the next save); anything older is dropped with a warning and the peer is re-provisioned from the server
+- `vpn/config.rs` — device identity; VPN config persistence as an envelope `{updated_at, configs}`: desktop writes the OS keyring first with a 0600 file fallback (newest copy wins, file migrates back into the keyring); Android (0600, private app dir) and macOS (root-only `/var/db/floppa-vpn`) are file only. Reads the envelope and the bare `SavedVpnConfigs` payload 0.5.1 wrote (migrated on the next save); anything older is dropped with a warning and the peer is re-provisioned from the server
 - `logging.rs` — `init_tracing(log_dir, LogProcess::{Ui, Vpn})`, `LogProfile::{Normal, Verbose}` + custom filter, diagnostic captures capped at 64 MiB (`docs/LOGGING.md`); `logging/capture.rs` — `CaptureSession` (Tauri state) owns start/stop/status/export of a capture under one lock
 
 ## Database
