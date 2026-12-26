@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@formkit/drag-and-drop": "^0.5.3",
-    "@nuxt/ui": "^4.13.1",
+    "@nuxt/ui": "^4.13.3",
     "@pinia/colada": "^1.4.9",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-deep-link": "~2.6.3",
@@ -22,19 +22,19 @@
     "@vue/devtools-api": "^8.2.1",
     "@vueuse/core": "^14.4.0",
     "floppa-web-shared": "workspace:*",
-    "pinia": "^4.1.0",
+    "pinia": "^4.1.1",
     "pinia-plugin-persistedstate": "^4.7.1",
     "reka-ui": "2.11.0",
-    "vue": "^3.5.47",
-    "vue-i18n": "^11.4.25",
-    "vue-router": "^5.6.1"
+    "vue": "^3.5.48",
+    "vue-i18n": "^11.6.0",
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "^1.2.164",
-    "@tauri-apps/cli": "^2.13.0",
-    "@tsconfig/node22": "^22.0.7",
-    "@types/node": "^26.6.11",
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@iconify-json/lucide": "^1.2.169",
+    "@tauri-apps/cli": "^2.13.1",
+    "@tsconfig/node22": "^22.0.8",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/tsconfig": "^0.9.1",
     "json5": "^2.2.3",
     "tailwindcss": "^4.3.5",
@@ -42,6 +42,6 @@
     "vite": "catalog:",
     "vite-plugin-vue-devtools": "^8.2.1",
     "vite-plus": "catalog:",
-    "vue-tsc": "^3.4.0"
+    "vue-tsc": "^3.4.4"
   }
 }
