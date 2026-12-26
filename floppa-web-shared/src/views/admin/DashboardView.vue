@@ -402,8 +402,7 @@ const avatars = useAdminAvatars(() => visible.value.map((row) => row.user))
               timeline.length > 0 && timeline[0]?.from !== timeline[0]?.to
                 ? t('analytics.weekly')
                 : t('analytics.daily')
-            }}</span
-            ><span>{{ date(applied.to) }}</span>
+            }}</span><span>{{ date(applied.to) }}</span>
           </div>
           <p class="text-xs text-muted mt-5">{{ t('analytics.repeatHint') }}</p>
           <button
@@ -463,8 +462,7 @@ const avatars = useAdminAvatars(() => visible.value.map((row) => row.user))
             <strong class="text-2xl tabular-nums">{{ summary.manual }}</strong
             ><span class="text-sm">{{
               t('analytics.manualHint', { users: summary.manualUsers })
-            }}</span
-            ><UIcon name="i-lucide-chevron-right" class="shrink-0 size-4" />
+            }}</span><UIcon name="i-lucide-chevron-right" class="shrink-0 size-4" />
           </button>
           <p class="text-sm text-muted">{{ t('analytics.manualSeparate') }}</p>
         </section>
