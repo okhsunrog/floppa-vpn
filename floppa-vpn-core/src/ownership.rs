@@ -12,6 +12,7 @@ pub enum OwnerError {
     Prepare(String),
 }
 
+/// The lock goes when the descriptor closes, process death included.
 #[cfg(not(target_os = "windows"))]
 #[derive(Debug)]
 pub struct OwnerGuard {
@@ -21,25 +22,7 @@ pub struct OwnerGuard {
 #[cfg(not(target_os = "windows"))]
 impl OwnerGuard {
     fn lock(file: std::fs::File) -> Result<Self, OwnerError> {
-        // std's file locking is unsupported on Android. Use flock on both Linux and
-        // Android so host ownership tests exercise the same implementation as the app.
-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
-        {
-            use std::os::fd::AsRawFd;
-            loop {
-                // SAFETY: file owns a valid descriptor for the duration of this call.
-                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                    return Ok(Self { _file: file });
-                }
-                let error = std::io::Error::last_os_error();
-                match error.kind() {
-                    std::io::ErrorKind::Interrupted => continue,
-                    std::io::ErrorKind::WouldBlock => return Err(OwnerError::Busy),
-                    _ => return Err(error.into()),
-                }
-            }
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+        // On Android this needs Rust 1.98 or newer; before that it compiled and always failed.
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(OwnerError::Busy),
@@ -110,19 +93,6 @@ impl OwnerGuard {
                 .open(dir.join("tunnel.lock"))?;
             Self::lock(file)
         }
-    }
-}
-
-// Linux/Android/macOS release flock when the owned descriptor closes, including process death.
-#[cfg(not(any(
-    target_os = "windows",
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos"
-)))]
-impl Drop for OwnerGuard {
-    fn drop(&mut self) {
-        let _ = self._file.unlock();
     }
 }
 
