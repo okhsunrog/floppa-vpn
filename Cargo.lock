@@ -1703,7 +1703,6 @@ dependencies = [
  "floppa-tunnel-config",
  "foldfin",
  "futures",
- "getrandom 0.4.3",
  "gotatun",
  "ipnet",
  "ipnetwork",

@@ -26,12 +26,14 @@
   },
   "overrides": {
     "@babel/core": "7.29.7",
+    "cross-spawn": "7.1.2",
     "defu": "6.1.7",
     "esbuild": "0.27.2",
     "h3": "1.15.11",
     "js-yaml": "4.3.2",
     "nanoid": "3.3.18",
     "postcss": "8.5.26",
+    "semver": "7.8.6",
     "vite": "catalog:",
     "tinypool": "2.1.2"
   }
